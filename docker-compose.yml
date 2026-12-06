@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # Host port on 127.0.0.1 only; the other services reach the database at db:5432.
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    volumes:
+      # PG 18+ images keep data under /var/lib/postgresql/<major>/docker
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # One-off commands: docker compose run --rm app <command>. The profile keeps
+  # `docker compose up` from starting it as a service.
+  app: &app
+    build: .
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["cli"]
+
+  # Monthly automatic import (N3.2): `docker compose up -d` starts it together with db.
+  scheduler:
+    <<: *app
+    command: ["schedule"]
+    restart: unless-stopped
+    profiles: []
+
+volumes:
+  pgdata:
