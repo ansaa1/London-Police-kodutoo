@@ -13,10 +13,12 @@ flowchart TD
     ID -->|"viga"| F["FAILED<br/>põhjus logisse"]
     ID -->|"uus sisu"| STRUCT{"Faili struktuur: UTF-8, päis,<br/>CSV struktuur, kirjeid on"}
     STRUCT -->|"viga"| F
-    STRUCT --> REC["Kirjed: kirjete reeglid<br/>ASB, koopiad, kuu = faili kuu,<br/>LSOA ja linnaosa, kategooriad"]
+    STRUCT --> REC["Kirjed: kirjete reeglid<br/>ASB, korduvkirjed, kuu = faili kuu,<br/>LSOA ja linnaosa, kategooriad"]
     REC --> BAL{"Ridade arvestus klapib,<br/>tagasi lükatud kuni 1%"}
     BAL -->|"ei"| F
-    BAL --> TX["Üks tehing: kuu vanad read maha,<br/>uued COPY-ga sisse,<br/>loendurid ja leiud logisse"]
+    BAL --> VOL{"Asendusfailis vähemalt 50%<br/>aktiivse impordi ridadest"}
+    VOL -->|"ei"| F
+    VOL --> TX["Üks tehing: kuu vanad read maha,<br/>uued COPY-ga sisse,<br/>loendurid ja leiud logisse"]
     TX -->|"tõrge: ROLLBACK,<br/>eelmine seis jääb"| F
     TX --> OK["SUCCESS<br/>aktiivne import"]
 ```
@@ -75,6 +77,8 @@ Andmebaasi laaditakse ainult veerud, mida vajavad andmeletid, seosed või kontro
 | Palju vigaseid kirjeid | Ebatäpsed andmeletid | Vigane kirje lükatakse tagasi koos reanumbri ja põhjusega. Üle 1% tagasi lükatud ridu muudab kogu faili `FAILED`-iks (`too_many_rejected_rows`) | `test_validate.py` |
 | Sama fail tuleb uuesti | Topeltread | SHA-256: aktiivse impordiga sama sisu jääb vahele (`SKIPPED`). Kui uusi faile pole, on tulemus `NO_NEW_DATA` | `test_import.py`, `test_monthly.py` |
 | Kuu fail parandatakse | Vanad ja uued read segamini | Uus sisu asendab ühes tehingus ainult oma tüübi ja kuu read | `test_import.py` |
+| Asendusfail on kärbitud või poolik, aga muidu korrektne | Kuu andmed vähenevad märkamatult | Kui laaditavaid ridu on alla 50% sama kuu aktiivse impordi ridadest, saab fail `FAILED`-i enne kustutamist (`sharp_drop_in_rows`). Vana kuu jääb alles. Kärpimine üle 50% piiri jääb märkamata | `test_import.py` |
+| Kuu fail jääb tarnimata | Kuu andmestik on osaline, käivitus on ikkagi `SUCCESS` | Kuu ja käivituse aruanne hoiatab, kui failitüübil oli eelmises kuus edukas import, aga sellel kuul mitte (`report_missing_file`) | `test_report.py` |
 | Tõrge laadimise ajal | Poolik kuu | Andmed ja logid ühes tehingus. Tõrke korral tehakse tagasipööramine, `FAILED` kirjutatakse eraldi tehingus ja eelmine seis jääb | `test_import.py` |
 | Andmebaasiühendus kaob | Käivitus katkeb | Kogu käivitust korratakse kuni 3 korda (60 s, 300 s). Uus katse impordib ainult selle, mis on veel uus | `test_monthly.py`, `test_retry.py` |
 | Protsess kukub käivituse ajal | Read jäävad olekusse `STARTED` | Järgmine käivitus sulgeb need (`FAILED`, „interrupted”). Ajastaja proovib kuud uuesti | `test_monthly.py` |

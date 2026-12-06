@@ -33,7 +33,8 @@ GROUP BY c.month, c.police_force, c.borough, c.lsoa_code, c.lsoa_name, ct.crime_
 
 COMMENT ON VIEW mart_1_crimes IS
     'Data mart 1: number of crime records per month, area and crime type. Unit: crime record '
-    '(a non-ASB row of the street file; exact copies removed). A crime ID with several crime '
+    '(a non-ASB row of the street file; a repeat that differs only in Last outcome category is not '
+    'counted). A crime ID with several crime '
     'types counts once per record. Area at three levels on the same row: police force, borough '
     '(33 London boroughs, ''Outside London'' or NULL = unknown), LSOA (NULL = unknown location). '
     'All records count, also Outside London and unknown location, so the monthly total equals '

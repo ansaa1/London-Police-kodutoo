@@ -33,10 +33,13 @@ def street_row(
     lsoa_name: str = "Camden 001A",
     location: str = "On or near Park Lane",
     reported_by: str = "Metropolitan Police Service",
+    last_outcome: str = "Under investigation",
+    longitude: str = "-0.1",
+    latitude: str = "51.5",
 ) -> str:
     return (
         f"{crime_id},{month},{reported_by},Metropolitan Police Service,"
-        f"-0.1,51.5,{location},{lsoa_code},{lsoa_name},{crime_type},Under investigation,"
+        f"{longitude},{latitude},{location},{lsoa_code},{lsoa_name},{crime_type},{last_outcome},"
     )
 
 
@@ -75,7 +78,7 @@ def test_crimes_are_loaded_and_asb_is_counted_apart(tmp_path: Path):
 
 
 def test_identical_crime_row_is_removed_and_identical_asb_row_stays_asb(tmp_path: Path):
-    """An exact copy of a row with a Crime ID is removed; ASB comes first in the row accounting,
+    """A copy of a row with a Crime ID is removed; ASB comes first in the row accounting,
     and rows without an ID are never treated as copies."""
     crime = street_row(crime_id="a1")
     asb = street_row(crime_id="", crime_type="Anti-social behaviour")
@@ -89,6 +92,44 @@ def test_identical_crime_row_is_removed_and_identical_asb_row_stays_asb(tmp_path
     assert (counts.read, counts.asb, counts.rejected, counts.duplicates_removed, counts.loaded) == (
         6, 2, 0, 1, 3,
     )
+
+
+def test_rows_that_differ_only_in_the_last_outcome_are_one_crime_record(tmp_path: Path):
+    """The source repeats a crime record with an older or newer Last outcome category. That
+    column is not loaded, so one row stays. A row with the same ID and another crime type, or
+    with any other column different, stays."""
+    path = write_street(tmp_path, [
+        street_row(crime_id="a1", last_outcome="Status update unavailable"),
+        street_row(crime_id="a1", last_outcome="Investigation complete; no suspect identified"),
+        street_row(crime_id="a1", crime_type="Robbery"),
+        street_row(crime_id="a1", location="On or near Baker Street"),
+    ])
+
+    result = validate(path, MARCH, KNOWN)
+
+    assert [(row[0], row[-1]) for row in result.rows] == [
+        ("a1", "Burglary"), ("a1", "Robbery"), ("a1", "Burglary"),
+    ]
+    assert result.counts.duplicates_removed == 1
+    assert result.findings["duplicate_record_removed"] == Finding(
+        "duplicate_record_removed", "INFO", 1, []
+    )
+
+
+def test_crime_without_any_location_is_loaded_and_counted(tmp_path: Path):
+    """No coordinates, LSOA code or LSOA name: an expected case (INFO), loaded with an
+    unknown location. A partly filled location stays a warning."""
+    path = write_street(tmp_path, [
+        street_row(crime_id="a1", longitude="", latitude="", lsoa_code="", lsoa_name=""),
+        street_row(crime_id="b2", lsoa_code="", lsoa_name=""),
+    ])
+
+    result = validate(path, MARCH, KNOWN)
+
+    assert len(result.rows) == 2
+    assert result.rows[0][CRIME_COLUMNS.index("lsoa_code")] is None
+    assert result.findings["no_location"] == Finding("no_location", "INFO", 1, [])
+    assert result.findings["partial_location"].count == 1
 
 
 def test_row_from_another_month_is_rejected_and_exactly_one_percent_is_allowed(tmp_path: Path):
@@ -175,6 +216,30 @@ def test_record_that_is_not_one_line_of_header_width_stops_the_file(tmp_path: Pa
     assert "line 3" in exc.value.reason
 
 
+def test_plain_and_quoted_fields_are_read_alike(tmp_path: Path):
+    """A line without quotes is split on commas; a quoted value may hold a comma."""
+    path = write_street(tmp_path, [
+        street_row(crime_id="a1"),
+        street_row(crime_id="a2", reported_by='"Metropolitan Police Service, London"'),
+    ])
+
+    result = validate(path, MARCH, KNOWN)
+
+    assert [(row[0], row[2]) for row in result.rows] == [
+        ("a1", "Metropolitan Police Service"),
+        ("a2", "Metropolitan Police Service, London"),
+    ]
+
+
+def test_blank_line_is_reported_as_a_line_without_fields(tmp_path: Path):
+    path = write_street(tmp_path, [street_row(crime_id="a1"), "", street_row(crime_id="a3")])
+
+    with pytest.raises(FileRejected) as exc:
+        validate(path, MARCH, KNOWN)
+
+    assert exc.value.reason == "line 3: 0 fields, header has 12"
+
+
 def test_header_only_file_stops_the_file(tmp_path: Path):
     """no_records: a file without records may be an incomplete extract and must not empty a period."""
     path = write_street(tmp_path, [])
@@ -221,7 +286,7 @@ def test_each_street_record_check_is_counted_with_its_severity(tmp_path: Path):
         street_row(crime_id=hex_id(11), crime_type="Arson"),                    # 11 unknown_category
         street_row(crime_id=hex_id(12), lsoa_code="", lsoa_name=""),            # 12 partial_location
         street_row(crime_id="", crime_type="Anti-social behaviour"),            # 13 asb_not_loaded
-        street_row(crime_id=hex_id(1)),                                         # 14 exact_copy_removed
+        street_row(crime_id=hex_id(1)),                                         # 14 duplicate_record_removed
     ]
     path = write_street(tmp_path, rows)
 
@@ -238,7 +303,7 @@ def test_each_street_record_check_is_counted_with_its_severity(tmp_path: Path):
         "partial_location": ("WARN", 1),
         "missing_crime_type": ("WARN", 1),
         "unknown_category": ("WARN", 1),
-        "exact_copy_removed": ("INFO", 1),
+        "duplicate_record_removed": ("INFO", 1),
     }
     assert [e.line_number for e in result.findings["whitespace_trimmed"].examples] == [5, 6]
     assert result.findings["invalid_lsoa_code"].examples == [

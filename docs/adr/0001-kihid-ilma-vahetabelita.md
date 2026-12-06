@@ -9,7 +9,7 @@
 Lahendus impordib igakuiseid CSV-faile PostgreSQL-i ja valmistab need ette viie andmeleti jaoks. Kihtide valikut piiravad varasemad otsused:
 
 - Kvaliteet kontrollitakse Pythonis enne laadimist (N2, kirjekontrollid).
-- Täpsete koopiate eemaldamine ja linnaosa tuletamine toimuvad Pythonis (väljade lepingu kirjekontrollid).
+- Korduvkirjete eemaldamine ja linnaosa tuletamine toimuvad Pythonis (väljade lepingu kirjekontrollid).
 - Andmebaasi laaditakse ainult read ja veerud, mida on vaja andmelettide, seoste või kontrollide jaoks.
 - Andmeletid on vaated (N5).
 - Import asendab perioodi andmed ühes transaktsioonis (N3).

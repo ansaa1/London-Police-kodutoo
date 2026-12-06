@@ -6,6 +6,7 @@
 -- Dependent views are dropped first. No CASCADE.
 
 DROP VIEW IF EXISTS report_run;
+DROP VIEW IF EXISTS report_missing_file;
 DROP VIEW IF EXISTS report_quality_example;
 DROP VIEW IF EXISTS report_quality;
 DROP VIEW IF EXISTS report_import;
@@ -50,20 +51,23 @@ SELECT
     f.error_message
 FROM flagged f
 -- Only the active import is compared: the rows of a replaced import are deleted, so its
--- rows_loaded is history, not today's row count. CASE runs only the
--- subquery of the file type.
+-- rows_loaded is history, not today's row count. The rows are counted once per import and
+-- the count is used for both columns: the aggregate keeps the planner from copying the
+-- subquery into each column. The file type and is_active are one-time filters, so only the
+-- table of the file type is read, and only for the active import.
 CROSS JOIN LATERAL (
-    SELECT CASE WHEN f.is_active THEN
-        CASE f.file_type
-            WHEN 'street' THEN (
-                SELECT count(*) FROM crime t WHERE t.month = f.period AND t.import_run_id = f.id)
-            WHEN 'outcomes' THEN (
-                SELECT count(*) FROM outcome t WHERE t.month = f.period AND t.import_run_id = f.id)
-            WHEN 'stop_search' THEN (
-                SELECT count(*) FROM stop_search t
-                WHERE t.period = f.period AND t.import_run_id = f.id)
-        END
-    END AS rows_in_table
+    SELECT sum(n) AS rows_in_table
+    FROM (
+        SELECT count(*) AS n FROM crime t
+        WHERE f.file_type = 'street' AND t.month = f.period AND t.import_run_id = f.id
+        UNION ALL
+        SELECT count(*) FROM outcome t
+        WHERE f.file_type = 'outcomes' AND t.month = f.period AND t.import_run_id = f.id
+        UNION ALL
+        SELECT count(*) FROM stop_search t
+        WHERE f.file_type = 'stop_search' AND t.period = f.period AND t.import_run_id = f.id
+    ) counts
+    WHERE f.is_active
 ) c;
 
 COMMENT ON VIEW report_import IS
@@ -119,6 +123,27 @@ JOIN import_run r ON r.id = e.import_run_id;
 COMMENT ON VIEW report_quality_example IS
     'Import report: stored examples (every rejected row of a SUCCESS; up to 5 per WARN/FIX check; '
     'up to 5 per check of a FAILED import). line_number is the line of the source file.';
+
+-- File types missing after the previous month ------------------------------------------------
+
+CREATE VIEW report_missing_file AS
+SELECT
+    (prev.period + interval '1 month')::date AS data_month,
+    prev.file_type,
+    prev.period AS previous_month
+FROM (SELECT DISTINCT file_type, period FROM import_run WHERE status = 'SUCCESS') prev
+WHERE NOT EXISTS (
+    SELECT 1 FROM import_run cur
+    WHERE cur.status = 'SUCCESS'
+      AND cur.file_type = prev.file_type
+      AND cur.period = (prev.period + interval '1 month')::date
+);
+
+COMMENT ON VIEW report_missing_file IS
+    'Import report: a file type with a successful import in the previous month but none in '
+    'data_month, a possibly incomplete delivery. Based on the previous month only, so a file '
+    'type is not expected before its data starts (stop and search from 2015-03). Not an '
+    'error: the run keeps its status, the report shows a warning.';
 
 -- One row per automatic run (run log) --------------------------------------------------------
 

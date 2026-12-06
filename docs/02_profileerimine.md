@@ -165,6 +165,16 @@ Mõlema tulemust võrreldakse füüsiliste ridade arvuga sammust 1. Andmed on ed
 | P12 | Läbiotsimise tüüp: 3 väärtust (sammu 3 sagedused) | | Lubatud väärtuste loend |
 | P14 | `Object of search` on tühi 28,57%, `Outcome` 0%, `Outcome linked to object of search` 99,6% (sammu 3 üldprofiil) | Eesmärgi lõikes on suur „teadmata” grupp | N5: tühi eesmärk on eraldi grupp (juba otsustatud) |
 
+**P2 hilisem täpsustus (2026-12-07).** Profileerimine loendas eraldi ainult täiesti identseid ridu (27 951 lisarida). Etapis 4 eemaldati ainult need. Välisülevaatus leidis, et read, mis erinevad ainult laadimata veeru `Last outcome category` poolest, on andmelettides 1–2 sama kuriteokirje topelt. Kontrollisin seda algfailidest (2 238 215 ID-ga rida):
+
+| Võrdlus | Mõjutatud `Crime ID`-d | Eemaldatavad lisaread |
+|---|---|---|
+| Kõik 12 veergu samad (profileerimise reegel) | 19 955 | 27 951 |
+| Kõik veerud peale `Last outcome category` samad (uus reegel) | 60 533 | 77 457 |
+| Ainult uue reegli lisandus | – | 49 506 |
+
+Kõigis 49 506 lisandunud grupis on üks väärtustest `Status update unavailable` või `Under investigation`. Pärast uut reeglit on mitu rida veel 18 589 ID-l, sest neil on mitu kuriteoliiki või asukohta. Uus reegel (`duplicate_record_removed`) eemaldab kõik 77 457 lisarida. Ülaltoodud profileerimistulemus jääb tolleaegse päringu tulemusena muutmata.
+
 ## Etapi 2 tulemus: andmelettide väljad
 
 Tööplaani tingimus „iga andmeleti küsimuse väljad on teada”.

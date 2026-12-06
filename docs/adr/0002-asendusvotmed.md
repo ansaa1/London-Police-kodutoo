@@ -10,7 +10,7 @@ N1 nõuab andmetüüpe ja võtmeid. Ühelgi kolmest andmetabelist ei ole loodusl
 
 | Tabel | Kandidaat | Miks ei sobi |
 |---|---|---|
-| kuriteod | `Crime ID` | Kordub ka pärast täpsete koopiate eemaldamist: 18 588 ID-l on mitu liiki (P2). Andmebaasis muutuvad identseks read, mis erinesid ainult laadimata veeru poolest |
+| kuriteod | `Crime ID` | Kordub ka pärast korduvkirjete eemaldamist: 18 588 ID-l on mitu liiki (P2). Read, mis erinesid ainult laadimata veeru `Last outcome category` poolest, eemaldatakse korduvkirjetena enne laadimist (2026-12-07) |
 | menetlustulemused | (`Crime ID`, kuu, liik) | Kordub, sest identsed read säilitatakse (P3) |
 | läbiotsimised | puudub | ID-d pole ja identsed read säilitatakse (P5) |
 
@@ -66,7 +66,7 @@ Looduslik võti tähendaks kas andmete kaotamist (koopiate või liikide eemaldam
 ## Tagajärjed
 
 - **Lihtsamaks läheb:** laadimine. Perioodi asendamine on lihtsalt kustutamine ja `COPY`.
-- **Raskemaks läheb:** andmebaas ise ei taga kuriteo ega tulemuse unikaalsust. Seda tagavad lepingu reeglid (`exact_copy_removed`) ja seosekontrollide loendurid.
+- **Raskemaks läheb:** andmebaas ise ei taga kuriteo ega tulemuse unikaalsust. Seda tagavad lepingu reeglid (`duplicate_record_removed`) ja seosekontrollide loendurid.
 - **Hiljem üle vaadata:** kui allikas hakkab andma unikaalset tulemuse või läbiotsimise ID-d, saab lisada loodusliku unikaalsuse.
 
 ## Tegevused

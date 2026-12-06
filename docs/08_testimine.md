@@ -17,28 +17,29 @@ Kõigepealt on lühike nõuete kaart: kus iga nõue on täidetud. Seejärel kaet
 
 ## Kaetuse kaart
 
-**Testikomplekt 2026-12-06:** 104 testi, kõik rohelised: 45 ühiktesti (`pytest`) ja 59 integratsioonitesti (`pytest -m integration`, vajab `docker compose up -d db`). Kogu komplekt jookseb ~10 s. Integratsioonitestid loovad iga testi jaoks tühja andmebaasi ja kustutavad selle pärast.
+**Testikomplekt 2026-12-07:** 111 testi, kõik rohelised: 49 ühiktesti (`pytest`) ja 62 integratsioonitesti (`pytest -m integration`, vajab `docker compose up -d db`). Kogu komplekt jookseb ~10 s. Integratsioonitestid loovad iga testi jaoks tühja andmebaasi ja kustutavad selle pärast.
 
 **Kohe roheliseks läinud testid** kontrolliti ajutise koodirikkega: kood muudeti, test pidi punaseks minema, kood taastati ja taastamist kontrolliti `cmp`-ga. Seda põhimõtet on kasutatud etappides 4–8. Kui samas repos töötab paralleelselt teine sessioon, tehakse rike ajutises koopias, et teine sessioon ei kasutaks vahepeal muudetud koodi.
 
 | Nõue ja tõend | Test või kontroll |
 |---|---|
-| **N1** DDL, võtmed, `init-db` korduvalt | `test_schema.py`: kaks `init-db`-d, skeem ja algandmed samad, hiljem muudetud vaste säilib; liitvälisvõti lükkab teise perioodi rea tagasi. `test_cli.py::test_init_db_is_repeatable` |
+| **N1** DDL, võtmed, `init-db` korduvalt | `test_schema.py`: kaks `init-db`-d, skeem ja algandmed samad, hiljem muudetud vaste säilib; liitvälisvõti lükkab teise perioodi rea tagasi |
 | **N1** loetud = laaditud + põhjendatult tagasi lükatud (`row_balance`) | `test_schema.py::test_success_needs_all_counters_and_balance`, `test_import.py::test_broken_balance_rolls_back_the_whole_import`, `test_validate.py` (tasakaal igas failitüübis). Päris andmetel: aruande kooskõla 98/98 |
-| **N2** vigased failid, failitasand | `file_missing_or_empty` puuduv ja tühi fail (`test_import.py`), `unrecognized_file_name` vale nimi (`test_monthly.py`), `file_not_utf8` mitte-UTF-8, `unexpected_header` vale päis, `malformed_csv_line` vale väljade arv, tühi rida ja sulgemata jutumärk, `no_records` ainult päis, `too_many_rejected_rows` üle 1% ja täpselt 1% (`test_validate.py`) |
-| **N2** vigased kirjed | Kõik 20 kirjekontrolli `test_validate.py`-s tmp-failidega: street (kõik 14 street-faili kontrolli), outcomes (`whitespace_trimmed`, `invalid_crime_id`, **`invalid_month`**, `unknown_category`, `outcome_without_crime_id`, `missing_outcome_type`, `exact_copy_kept`), läbiotsimised (`whitespace_trimmed`, `unknown_category`, `exact_copy_kept`, `invalid_search_date`, `missing_search_purpose`, `missing_search_outcome`, kuupäev ilma kellaajata) |
+| **N2** vigased failid, failitasand | `file_missing_or_empty` puuduv ja tühi fail (`test_import.py`), `unrecognized_file_name` vale nimi (`test_monthly.py`), `file_not_utf8` mitte-UTF-8, `unexpected_header` vale päis, `malformed_csv_line` vale väljade arv, tühi rida (veateade „0 fields”) ja sulgemata jutumärk, CSV lugemise kiirtee (jutumärkideta ja jutumärkides komaga väli loetakse samamoodi), `no_records` ainult päis, `too_many_rejected_rows` üle 1% ja täpselt 1% (`test_validate.py`) |
+| **N2** vigased kirjed | Kõik 21 kirjekontrolli `test_validate.py`-s tmp-failidega: street (kõik 15 street-faili kontrolli; `duplicate_record_removed` eraldi testiga: ainult `Last outcome category` poolest erinev rida eemaldatakse, teise liigi või asukohaga rida jääb; `no_location` eraldi testiga), outcomes (`whitespace_trimmed`, `invalid_crime_id`, **`invalid_month`**, `unknown_category`, `outcome_without_crime_id`, `missing_outcome_type`, `exact_copy_kept`), läbiotsimised (`whitespace_trimmed`, `unknown_category`, `exact_copy_kept`, `invalid_search_date`, `missing_search_purpose`, `missing_search_outcome`, kuupäev ilma kellaajata) |
 | **N2** kvaliteedilogi andmebaasis | `test_import.py`: eduka impordi logi koos näidetega, ebaõnnestunud impordi logi, failikontrolli tõrge ainult FATAL-kontrolliga |
 | **N2** seosed | `test_marts.py`: `unlinked_outcome` kaob, kui kuritegu saabub; `negative_time_to_first_outcome` = andmeleti 4 vastuolulised |
 | **N3** sama fail uuesti → vahele | `test_import.py::test_same_file_again_is_skipped`, `test_monthly.py::test_unchanged_folder_gives_no_new_data_and_imports_nothing` |
 | **N3** parandatud fail asendab kuu | `test_import.py::test_changed_file_for_the_same_month_replaces_the_period`, `test_outcomes_replace_only_the_outcomes_of_the_period`, `test_monthly.py::test_changed_file_of_a_loaded_month_is_imported_again` |
 | **N3** idempotentsus andmete sisule | **uus:** `test_import.py::test_earlier_content_delivered_again_replaces_the_newer_one` (A → B → A annab A read). Päris andmetel: teine `run-monthly` → `NO_NEW_DATA`, ridade arvud samad |
 | **N3** rikutud fail ebaõnnestub, teised imporditakse | `test_monthly.py::test_failed_file_does_not_stop_the_others_and_gets_a_new_chance`, `test_only_visible_csv_files_are_read_and_a_bad_name_fails_without_stopping_the_run`, `test_import.py::test_cli_imports_every_file_and_fails_if_one_failed`; tulemused laaditakse ka siis, kui kuu kuritegude fail ebaõnnestus: `test_outcomes_are_imported_although_the_street_file_of_the_month_failed` |
+| **N3** kärbitud asendusfail ei tühjenda kuud | `test_import.py::test_much_smaller_file_fails_and_keeps_the_loaded_month` (10 → 4 rida: `FAILED`, `sharp_drop_in_rows`, kuriteod ja andmeleti 2 muutus samad), `test_file_with_half_of_the_rows_of_the_active_import_is_loaded` (täpselt 50% laaditakse) |
 | **N3** tõrge pärast kustutamist jätab eelmised andmed | `test_import.py::test_failure_after_delete_rolls_back_to_the_previous_import` (päästik `COPY` ajal, võrdlus väärtuste järgi), `test_file_rejected_before_loading_fails_and_keeps_the_period` |
 | **N3** katkestus ja taastumine | `test_monthly.py::test_lost_connection_during_an_import_reaches_the_retry_of_the_run` (PostgreSQL lõpetab sessiooni `COPY` ajal, käivitus korratakse), `test_rows_left_started_by_a_crash_are_closed_and_the_file_is_imported`, `test_scheduler_retries_a_crashed_run_but_not_a_finished_run_with_failed_files`, `test_retry.py` |
 | **N3** tühi käivitus → `NO_NEW_DATA` | `test_monthly.py::test_empty_folder_gives_no_new_data`, `test_unchanged_folder_gives_no_new_data_and_imports_nothing`; puuduv kaust → `FAILED` |
 | **N3** kaks käivitust ei jookse korraga | `test_monthly.py::test_second_run_while_one_is_running_is_refused`, `test_manual_import_is_refused_during_a_run`, `test_every_write_of_a_run_comes_from_the_session_that_holds_the_lock` |
 | **N3** tarne ja ajastus | `test_split_monthly.py` (3 testi), `test_schedule.py`, `test_monthly.py::test_scheduler_runs_once_for_a_due_month_and_catches_up_after_downtime` |
-| **N4** aruande vaated, käsk, kooskõla | `test_report.py` (14 testi): impordi ajalugu ja aktiivne import, kooskõla ja selle rikkumine, käivituste logi, kvaliteet koos näidetega, kuu ja käivituse aruanne terminalis ja failis, märge ebaõnnestunud kuritegude faili kohta, `FAILED` ja `NO_NEW_DATA` aruanne, aruande tõrge → kood 2 |
+| **N4** aruande vaated, käsk, kooskõla | `test_report.py` (15 testi): hoiatus, kui eelmises kuus laaditud failitüüp sellel kuul puudub (käivitus jääb `SUCCESS`-iks, läbiotsimiste kohta enne nende algust ei hoiatata), impordi ajalugu ja aktiivne import, kooskõla ja selle rikkumine, käivituste logi, kvaliteet koos näidetega, kuu ja käivituse aruanne terminalis ja failis, märge ebaõnnestunud kuritegude faili kohta, `FAILED` ja `NO_NEW_DATA` aruanne, aruande tõrge → kood 2 |
 | **N5** andmeletid ja ristkontroll 1 ↔ 2 | `test_marts.py` (9 testi). Päris andmetel `sql/checks/marts_crosscheck.sql` 36/36 ([07_andmeletid.md](07_andmeletid.md)) |
 | **T4** korratav käivitus, konfiguratsioon | `test_config.py`, `test_cli.py` (puuduv seadistus, kättesaamatu andmebaas → väljumiskood 1) |
 | **N6** puhta keskkonna test README järgi | Tehtud 2026-12-06: kõik README käsud töötasid. Leitud üks lünk, mis parandati ja kontrolliti uuesti, vt [Puhta keskkonna test](#puhta-keskkonna-test-readme-järgi) |
@@ -102,7 +103,26 @@ Pärast testi muudeti `docker-compose.yml`: andmebaasi hostiport on seotud ainul
 
 Muus osas ei olnud vaja juhendist kõrvale kalduda. Ainus erinevus on projekti nimi, mis anti keskkonnamuutujaga, et test ei läheks olemasoleva projektiga segi. README käske selleks ei muudetud. Väikese sisendiga ei kontrollitud README väiteid, mis käivad täisandmete kohta (98 faili, kestus „mõni minut”). Need on kontrollitud pärisandmetel, vt allpool.
 
-## Pärisandmete kontroll (`check_stage7`)
+## Pärisandmete kontroll 2026-12-07 (eraldatud Compose projekt)
+
+Kõik 98 kuufaili imporditi kahte ajutisse andmebaasi: üks enne ja teine pärast ülevaatuse parandusi. Arendusandmebaase ei muudetud.
+
+| Kontroll | Enne | Pärast |
+|---|---|---|
+| Kuriteod tabelis = andmelett 1 kokku | 2 210 264 | 2 160 758 |
+| Eemaldatud korduvkirjed (`duplicate_record_removed`, varem `exact_copy_removed`) | 27 951 | 77 457 |
+| Andmelett 2, 2017-05 muutus | +5,94% | +7,52% |
+| Andmelett 1 = andmelett 2 kuude kaupa | 0 erinevat kuud | 0 erinevat kuud |
+| Andmeletid 3 ja 4 kokku | 10,39%, 1,20 kuud | samad |
+| Asukohata kuriteod (`no_location`) | – (ei loendatud) | 33 205 |
+| Ristkontroll `marts_crosscheck.sql` | 36/36 (vanad oodatud väärtused) | 36/36 (uued oodatud väärtused) |
+| Esimene `run-monthly`, 98 faili | 328 s | 309 s |
+| `report --run 1` / `report --month 2016-03` hiljem | 0,4–0,7 s / 0,4 s | 0,4–0,5 s / 0,4–0,5 s |
+| `report_import` aktiivsete importide loendus | sama tulemus kahe alampäringuga impordi kohta | 0 erinevat rida, üks loendus impordi kohta |
+
+Hosti koormus oli 3–7 ja korraga muutus mitu asja, seega ajad (sh 328 → 309 s) on suunavad. Mõõdetud kiirenemine on CSV lugemise kiirtee oma (vt [07_andmeletid.md](07_andmeletid.md#mõõtmine-2026-12-07-kitsaskohad-ja-võimalused)). Aruandehoiatus tabab andmetes päris juhtumit: 2017-05 läbiotsimiste fail puudub.
+
+## Pärisandmete kontroll (`check_stage7`, enne korduvkirjete reegli muutmist)
 
 | Kontroll | Tulemus |
 |---|---|

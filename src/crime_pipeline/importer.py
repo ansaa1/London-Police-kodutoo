@@ -1,8 +1,9 @@
 """Import one monthly file and record its status.
 
 STARTED (own transaction) -> the file exists and is not empty -> type and period from the
-file name -> SKIPPED if the same content is already loaded -> validate -> replace the
-period, quality log and SUCCESS (one transaction).
+file name -> SKIPPED if the same content is already loaded -> validate -> no sharp drop in
+rows against the active import -> replace the period, quality log and SUCCESS (one
+transaction).
 On failure: ROLLBACK, then FAILED with the quality log so far (own transaction).
 
 All of it runs on one autocommit session that holds the lock (lock.exclusive): STARTED is
@@ -20,15 +21,18 @@ from pathlib import Path
 
 import psycopg
 
-from crime_pipeline import lock, store
-from crime_pipeline.config import Settings
-from crime_pipeline.validate import Counts, FileRejected, Source, validate
+from crime_pipeline import store
+from crime_pipeline.validate import Counts, FileRejected, Source, Validated, validate
 
 log = logging.getLogger(__name__)
 
 # Filenames supply the month and file type. Stop-and-search files use stop_search in the database.
 FILE_NAME = re.compile(r"(\d{4}-\d{2})-london-(street|outcomes|stop-and-search)\.csv")
 FILE_TYPES = {"street": "street", "outcomes": "outcomes", "stop-and-search": "stop_search"}
+# A new file of a month already loaded must keep at least this share of the active import's
+# rows. A safeguard against a cut or incomplete delivery, not a statement about the data:
+# after a justified large drop, check the source file before loading it some other way.
+MIN_ROWS_KEPT_PERCENT = 50
 
 
 @dataclass(frozen=True)
@@ -37,12 +41,6 @@ class ImportResult:
     status: str
     counts: Counts | None = None
     error: str | None = None
-
-
-def import_file(settings: Settings, path: Path) -> ImportResult:
-    """Import one monthly file under the lock and return how it ended."""
-    with lock.exclusive(settings) as conn:
-        return import_locked(conn, path)
 
 
 def import_locked(
@@ -65,6 +63,7 @@ def import_locked(
             log.info("%s: SKIPPED, the same content is already loaded", path.name)
             return ImportResult(run_id, "SKIPPED")
         validated = validate(path, source, store.known_categories(conn))
+        _check_volume(conn, source, validated)
         store.replace_period(conn, run_id, source, validated)
     except Exception as exc:
         if conn.broken or conn.closed:
@@ -78,10 +77,30 @@ def import_locked(
         return ImportResult(run_id, "FAILED", counts, error)
     c = validated.counts
     log.info(
-        "%s: SUCCESS, %d rows read, %d ASB, %d rejected, %d copies removed, %d loaded",
+        "%s: SUCCESS, %d rows read, %d ASB, %d rejected, %d duplicates removed, %d loaded",
         path.name, c.read, c.asb, c.rejected, c.duplicates_removed, c.loaded,
     )
     return ImportResult(run_id, "SUCCESS", validated.counts)
+
+
+def _check_volume(conn: psycopg.Connection, source: Source, validated: Validated) -> None:
+    """sharp_drop_in_rows: stop before the loaded month is deleted when the new file has fewer
+    than MIN_ROWS_KEPT_PERCENT of the rows of the active import. Not checked on a first load."""
+    active = store.active_import(conn, source.file_type, source.period)
+    if active is None:
+        return
+    active_id, previous = active
+    new = validated.counts.loaded
+    # Integer arithmetic, so exactly 50% is never rejected by a rounding error.
+    if new * 100 < MIN_ROWS_KEPT_PERCENT * previous:
+        raise FileRejected(
+            "sharp_drop_in_rows",
+            f"{new} rows to load, fewer than {MIN_ROWS_KEPT_PERCENT}% of the {previous} rows of "
+            f"the active {source.file_type} import of {source.period:%Y-%m} (import {active_id}); "
+            "the loaded month is kept, check the source file",
+            validated.counts,
+            validated.findings,
+        )
 
 
 def identify(path: Path) -> Source:

@@ -37,6 +37,20 @@ Definitsioonid, reeglid, ristkontrollid ja piirangud on failis [`docs/07_andmele
 - Registreerimata tähendab teadmata (NULL), mitte „ei toimunud”.
 - Süüdistus ei ole süüdimõistmine.
 
+Andmeletid 3 ja 4 on kohordi (kuriteo kuu) kaupa. Kogu perioodi arvu saamiseks liida lugejad ja nimetajad. Kuu protsentide või keskmiste keskmine annaks väikestele kuudele liiga suure kaalu:
+
+```sql
+-- Süüdistuse osakaal kogu perioodil: lugejate summa / nimetajate summa
+SELECT round(100.0 * sum(charged) / sum(crimes_with_id), 2) AS charged_pct
+FROM mart_3_charge_share;                      -- 10.39
+
+-- Keskmine aeg esimese tulemuseni: kuude summa / tulemusega kuritegude arv
+SELECT round(sum(months_sum)::numeric / sum(crimes_with_outcome), 2) AS avg_months
+FROM mart_4_time_to_first_outcome;             -- 1.20
+```
+
+Kuude vaated jäävad alles. Seoseta tulemuste arv on eraldi vaates `quality_unlinked_outcome`, mitte andmeletis.
+
 ## Arhitektuur
 
 ```mermaid
@@ -60,12 +74,7 @@ flowchart LR
     V -->|"report"| REP
 ```
 
-Kihte on kolm:
-- **Failikiht** (`data/`): algfailid, kuufailid ja aruanded.
-- **Põhitabelid:** ainult kontrollitud read ning meta- ja kvaliteedilogid.
-- **Vaated:** andmeletid ja aruanne. Need näitavad alati tabelite praegust seisu.
-
-Vahetabelit ega toorkihti andmebaasis ei ole ([ADR-0001](docs/adr/0001-kihid-ilma-vahetabelita.md)).
+Andmebaasis on ainult kontrollitud read, logid ja vaated. Vaated näitavad alati tabelite praegust seisu. Vahetabelit ega toorkihti ei ole ([ADR-0001](docs/adr/0001-kihid-ilma-vahetabelita.md)).
 
 ## Andmestik
 
@@ -118,6 +127,15 @@ docker compose run --rm --entrypoint python -v "$PWD/scripts:/app/scripts:ro" ap
 docker compose run --rm app run-monthly
 ```
 
+**Linuxis** peab konteineri kasutaja `app` (uid 1000) saama kausta `data/` kirjutada: `split_monthly.py` kirjutab kausta `incoming/` ning aruanded lähevad kausta `reports/`. Kui `data/` kuulub teisele kasutajale, lõpeb aruande kirjutamine veaga `PermissionError: [Errno 13] Permission denied: '/data/reports'`. Töötavad lahendused:
+
+```bash
+sudo chown -R 1000:1000 data                                   # data/ konteineri kasutajale
+docker compose run --rm --user "$(id -u):$(id -g)" app run-monthly   # või käsk oma uid-ga
+```
+
+Kontrollitud 2026-12-07 Docker Desktopis macOS-il: nimelises Dockeri andmemahus kehtivad Linuxi failiõigused. Juurkasutaja või muu uid omanduses kaustaga tekkis ülaltoodud viga. Mõlema lahendusega kirjutati aruanne. Päris Linuxi hostil ei ole seda kontrollitud. macOS-i Docker Desktop seotud kausta omanikku ei kontrolli.
+
 Ühenduse kontrollimiseks: `docker compose run --rm app db-check`.
 
 Esimene import laadib kõik 98 kuufaili ja võtab mõne minuti. Õnnestunud käivitus trükib aruande, kus on `Status: **SUCCESS**` ja 98 faili, ning lõpeb väljumiskoodiga 0. Teine `run-monthly` annab tulemuse `NO_NEW_DATA`, sest uusi faile ei ole.
@@ -132,13 +150,15 @@ docker compose exec db psql -U politsei -d politsei -c 'SELECT * FROM mart_5_arr
 
 ```bash
 docker compose up -d                 # andmebaas ja ajastaja
-docker compose logs -f scheduler     # ajastaja logi ja aruanded
+docker compose logs -f scheduler     # ajastaja logi
 ```
+
+Ajastaja salvestab iga käivituse aruande faili `data/reports/run-<id>.md`.
 
 - Uus kuufail pannakse kausta `data/incoming/` nimega `YYYY-MM-london-street.csv`, `…-outcomes.csv` või `…-stop-and-search.csv`.
 - Ajastaja käivitab `run-monthly` iga kuu päeval `SCHEDULE_DAY` kell `SCHEDULE_TIME` (UTC). Vaikimisi on see 1. kuupäev kell 03:00.
 - Kui ajastaja oli tähtajal maas, teeb see käivitamisel puuduva kuu järele.
-- Sama kontrolli saab teha kohe käsitsi: `docker compose run --rm app run-monthly`.
+- Kui fail jõuab kohale pärast kuu käivitust, ei pea järgmist kuud ootama: `docker compose run --rm app run-monthly` töötleb selle kohe. Ajastus jääb igakuiseks.
 
 ### Käsud
 
@@ -193,7 +213,8 @@ Kõik seaded tulevad failist `.env`. Repos on ainult [`.env.example`](.env.examp
    - Faili tuvastus: fail on olemas, tüüp ja kuu on nimest tuvastatavad.
    - Faili struktuur: UTF-8, õige päis, korrektne CSV.
    - Kirjed: kirjete reeglid.
-   - Ridade arvestus: loetud = laaditud + ASB + tagasi lükatud + eemaldatud koopiad, tagasi lükatud ≤ 1%.
+   - Ridade arvestus: loetud = laaditud + ASB + tagasi lükatud + eemaldatud korduvkirjed, tagasi lükatud ≤ 1%.
+   - Mahukontroll: kui kuul on juba aktiivne import ja uues failis on alla 50% selle laaditud ridadest, lõpeb import `FAILED`-iga enne kustutamist ja vana kuu jääb alles (`sharp_drop_in_rows`).
    - Seejärel asendatakse **ühes tehingus** selle kuu read ja kirjutatakse logid.
    - Tõrke korral tehakse tagasipööramine: eelmine seis jääb alles ja fail saab staatuse `FAILED` koos põhjusega.
 5. **Tulemus.** Ebaõnnestunud fail teisi ei peata ja järgmine käivitus proovib seda uuesti. Iga `FAILED` fail teeb käivituse `FAILED`-iks.
@@ -222,27 +243,28 @@ Kontrollikataloog (kontrollide nimed, tasemed INFO, WARN, FIX, REJECT, FATAL) on
 | Leid | Arv | Käsitlus |
 |---|---|---|
 | ASB-read (ilma `Crime ID`-ta, ei ole kuriteod) | 708 264 | Ei laadita, loendatakse (`asb_not_loaded`) |
-| Kuritegude failis identsed koopiad | 27 951 | Eemaldatakse, üks rida jääb (`exact_copy_removed`) |
+| Kuritegude failis korduvkirjed: sama `Crime ID` ja kõik veerud peale `Last outcome category` samad | 77 457 (neist täiesti identseid 27 951) | Eemaldatakse, esimene rida jääb (`duplicate_record_removed`) |
 | Tulemuste failis identsed read | 154 644 | Säilitatakse kui eraldi sündmused, loendatakse (`exact_copy_kept`) |
 | Läbiotsimiste failis identsed read | 11 765 | Säilitatakse kui eri isikud, loendatakse (`exact_copy_kept`) |
 | Läbiotsimise eesmärk puudub | 86 467 | Eraldi grupp „teadmata” (`missing_search_purpose`) |
-| Kuriteo asukoht puudub | 34 678 | Asukoht NULL, kirje laaditakse |
+| Laaditud kuriteol pole ühtegi asukohaveergu | 33 205 | Laaditakse teadmata asukohaga, loendatakse (`no_location`) |
 | Tulemused, mille kuritegu andmetes puudub (`unlinked_outcome`) | 24 032 ID-d, 33 556 rida | Laaditakse, loendatakse vaates |
 | Tulemus registreeritud enne kuriteo kuud (`negative_time_to_first_outcome`) | 832 kuritegu | Andmeleti 4 keskmisest väljas, eraldi arvuna |
 | Tagasi lükatud read | 0 | Üle 1% tagasi lükatud ridu muudab faili `FAILED`-iks (`too_many_rejected_rows`) |
 
-Laaditud: kuriteod 2 210 264, tulemused 1 947 050, läbiotsimised 302 623. Iga aktiivse impordi „laaditud” võrdub ridade arvuga tabelis (98/98).
+Laaditud: kuriteod 2 160 758, tulemused 1 947 050, läbiotsimised 302 623. Iga aktiivse impordi „laaditud” võrdub ridade arvuga tabelis (98/98).
 
-**Testid:** 104 testi, kõik rohelised (2026-12-06). Neist 45 on ühiktestid (`pytest`) ja 59 integratsioonitestid (`pytest -m integration`). Nõuete ja testide kaart on failis [`docs/08_testimine.md`](docs/08_testimine.md).
+**Testid:** 111 testi, kõik rohelised (2026-12-07). Neist 49 on ühiktestid (`pytest`) ja 62 integratsioonitestid (`pytest -m integration`). Nõuete ja testide kaart on failis [`docs/08_testimine.md`](docs/08_testimine.md).
 
 ## Impordiaruanne
 
 Iga `run-monthly` (ka ajastaja oma) koostab lõpus käivituse aruande:
 - staatus ja failid staatuse kaupa;
 - edukate importide maht;
-- kvaliteedileiud kontrolli kaupa koos kuni viie näitega;
+- kvaliteedileiud kontrolli kaupa koos kuni viie näitega, sh asukohata kuritegude arv (`no_location`);
 - vead;
-- kooskõla tabelitega.
+- kooskõla tabelitega;
+- hoiatus võimaliku tarnepuudujäägi kohta: failitüübil oli eelmises kuus edukas import, aga sellel kuul mitte. Käivituse staatus jääb `SUCCESS`-iks. Läbiotsimiste kohta hoiatatakse alles pärast nende esimest kuud (2015-03). Praegustes andmetes puudub 2017-05 läbiotsimiste fail ja selle kuu aruanne hoiatab.
 
 Aruanne trükitakse terminali ja salvestatakse faili `data/reports/run-<id>.md`.
 
@@ -253,7 +275,7 @@ docker compose run --rm app report --run 1           # käivituse aruanne uuesti
 
 - Kuu aruandes on iga impordikatse eraldi real: kas import on aktiivne ja kas see asendas varasema.
 - Kui käivitus katkeb ootamatu veaga, salvestatakse see `FAILED`-ina ja aruanne kirjutatakse ikkagi faili. Kui andmebaas ei olnud kättesaadav, koosta aruanne hiljem käsuga `report --run ID`.
-- Aruanne loeb ainult vaateid `report_import`, `report_run`, `report_quality` ja `report_quality_example` ([`sql/006_report.sql`](sql/006_report.sql)).
+- Aruanne loeb ainult vaateid `report_import`, `report_run`, `report_quality`, `report_quality_example` ja `report_missing_file` ([`sql/006_report.sql`](sql/006_report.sql)).
 - Seosekontrollide arve aruandes teadlikult ei ole. Need on eraldi vaadetes `quality_unlinked_outcome` ja `quality_negative_time_to_first_outcome`.
 
 ## Tehnilised valikud
@@ -263,12 +285,13 @@ docker compose run --rm app report --run 1           # käivituse aruanne uuesti
 | Orkestraatorit pole, ajastaja on väike Compose teenus | Töö on üks igakuine käivitus. Lukk, korduskatse ja vahelejäänud kuu järeletegemine on lahenduses endas. Airflow lisaks teenuseid, mida ülesanne ei vaja | `src/crime_pipeline/schedule.py` |
 | CSV → kontroll Pythonis → põhitabelid, vahetabelit pole | Kvaliteet käsitletakse Pythonis enne andmebaasi. Algfailid ja kuufailid jäävad failikihti arhiiviks | [ADR-0001](docs/adr/0001-kihid-ilma-vahetabelita.md) |
 | Asendusvõtmed, tulemustelt kuritegudele välisvõtit pole | `Crime ID` kordub (76 198 ID-l mitu kirjet) ja tulemus võib olla andmetes enne kuritegu või ilma selleta (33 556 rida) | [ADR-0002](docs/adr/0002-asendusvotmed.md) |
-| Korduv `Crime ID`: täpsed koopiad eemaldatakse, ülejäänud kirjed jäävad | Korduv ID on alati samas kuus ja samas LSOA-s. Täpsed koopiad (27 951 rida) on sama kirje. Ülejäänud read erinevad liigi või seisu poolest. Andmelett 1 loendab kirjeid, andmeletid 3–4 eristuvaid ID-sid | [02_profileerimine.md](docs/02_profileerimine.md) (P2) |
+| Korduv `Crime ID`: korduvkirjed eemaldatakse, teise liigi või asukohaga kirjed jäävad | Korduv ID on alati samas kuus ja samas LSOA-s. Read, mis erinevad ainult laadimata veeru `Last outcome category` poolest, on sama kirje eri seisuga (77 457 rida). Nende alles jätmine loendaks andmelettides 1–2 sama kuritegu mitu korda. Andmelett 1 loendab kirjeid, andmeletid 3–4 eristuvaid ID-sid | [02_profileerimine.md](docs/02_profileerimine.md) (P2) |
 | Tulemuste ja läbiotsimiste identsed read säilitatakse | Neil failidel pole rea ID-d. Identne tulemus võib olla eri sündmus (nt mitu kahtlustatavat), identne läbiotsimine eri isik samal ajal ja kohas. Eemaldamiseks pole alust, koopiad loendatakse | [03_andmeleping.md](docs/03_andmeleping.md#2-väljade-leping) |
 | ASB-ridu ei laadita | ASB ei ole kuritegu: ridadel pole `Crime ID`-d ega menetlustulemust. Need loendatakse aruandes | [03_andmeleping.md](docs/03_andmeleping.md#kuritegude-fail-london-streetcsv) |
-| Kuu andmed asendatakse ühes tehingus | Sama faili sisu (SHA-256) jääb vahele. Uus sisu kustutab ja laadib selle tüübi ja kuu read koos logidega ühes tehingus. Tõrke korral tehakse tagasipööramine, eelmine seis jääb ja `FAILED` kirjutatakse eraldi tehingus | [03_andmeleping.md](docs/03_andmeleping.md#tehingud) |
+| Kuu andmed asendatakse ühes tehingus | Vt [töövoog](#igakuise-impordi-töövoog). `FAILED` kirjutatakse pärast tagasipööramist eraldi tehingus | [03_andmeleping.md](docs/03_andmeleping.md#tehingud) |
+| Asendusfail, milles on alla 50% aktiivse impordi ridadest, lükatakse tagasi | Kaitse kärbitud tarne vastu, mis muidu tühjendaks osa kuust. Põhjendatud mahulanguse korral tuleb kõigepealt kontrollida lähtefaili | [03_andmeleping.md](docs/03_andmeleping.md#asendusfaili-mahukontroll) |
 | Fail lükatakse tagasi, kui üle 1% kirjetest on vigased | Üksik vigane kirje ei peata importi (kirje lükatakse tagasi koos põhjusega), aga süsteemne viga peatab | [03_andmeleping.md](docs/03_andmeleping.md#tagasilükkamise-lävi) |
-| Kuufail loetakse korraga mällu | Koopiate otsing ja 1% lävi vajavad tervet faili. Kuufail on ~13–19 MB | – |
+| Kuufail loetakse korraga mällu | Korduvkirjete otsing ja 1% lävi vajavad tervet faili. Kuufail on ~13–19 MB | – |
 | Tavalised vaated ja katvad indeksid, materialiseerimist pole | Vaated näitavad alati praegust seisu. Lihtsa `crime_id` indeksiga võtsid vaade `quality_negative_time_to_first_outcome` ning andmeletid 3–4 23–29 s, katva indeksiga 3–4 s | [07_andmeletid.md](docs/07_andmeletid.md#jõudlus) |
 | Kategooriad vastavustabelitest | Formaati ei eeldata: tundmatu väärtus on teadmata ja logitakse (WARN) | [03_andmeleping.md](docs/03_andmeleping.md#4-vastavustabelid) |
 
@@ -276,9 +299,9 @@ docker compose run --rm app report --run 1           # käivituse aruanne uuesti
 
 **Teadaolevad piirangud:**
 - Kuufail loetakse korraga mällu: ootamatult suur fail võib mälu täita.
-- Esmalaadimise käivituse aruanne võtab 17–35 s, sest kooskõlakontroll loendab 98 impordi read. Tavalises kuukäivituses on importe 2–3.
+- Esimene import (98 faili) võtab mõõdetud keskkonnas ~5 minutit, millest umbes 80% on laadimine (`crime_id` indeksite uuendamine). Mõõtmised ja võimalused on failis [`docs/07_andmeletid.md`](docs/07_andmeletid.md#mõõtmine-2026-12-07-kitsaskohad-ja-võimalused).
 - Vahetult pärast importi võivad päringud lugeda uusi ridu ka põhitabelist, kuni PostgreSQL-i automaathooldus (autovacuum) uuendab nähtavuskaarti. Selle uuendamise aega ei mõõdetud.
-- Andmelett 2 on Londoni politseiüksuste registreeritud kuritegude võrdlus, mitte geograafilise Londoni oma. Sinna kuuluvad ka `Outside London` (3 616) ja teadmata asukohaga (33 824) kirjed.
+- Andmelett 2 on Londoni politseiüksuste registreeritud kuritegude võrdlus, mitte geograafilise Londoni oma. Sinna kuuluvad ka `Outside London` (3 570) ja teadmata asukohaga (33 205) kirjed.
 - Andmeletid 3 ja 4: hilistel kohortidel on olnud vähem aega tulemuse saamiseks.
 - Andmelett 5: väikestes gruppides (2–3 läbiotsimist) ei ole osakaal usaldusväärne. Identsed read on eeldatavalt eri isikud.
 - Läbiotsimistel ei ole piirkonda ja kõik ajatemplid on märgitud `+00:00` (ka suveajal). Andmelett 5 kasutab ainult eesmärki ja tulemust.

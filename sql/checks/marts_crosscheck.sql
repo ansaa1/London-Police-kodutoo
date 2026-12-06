@@ -7,7 +7,9 @@
 -- 2014-06..2017-05 files that were profiled.
 
 -- This one query has many parallel hash joins; with parallel workers it outgrows the 64 MB
--- /dev/shm of the Docker container ("could not resize shared memory segment"). Session only.
+-- /dev/shm of the Docker container ("could not resize shared memory segment"). With 256 MB
+-- it ran, but slower than serial on the full data (201-237 s vs 129 s), so it runs serial.
+-- Session only.
 SET max_parallel_workers_per_gather = 0;
 
 WITH active_street AS (
@@ -103,7 +105,10 @@ checks (part, check_name, expected, actual) AS (
         (SELECT count(*) FROM (SELECT crime_id FROM crime WHERE crime_id IS NOT NULL
                                GROUP BY crime_id HAVING count(DISTINCT month) > 1) x)
     -- Part 2: profiling figures (2014-06..2017-05 files) ------------------------------------
-    UNION ALL SELECT 2, 'P1/P2: crime records (ID rows minus exact copies)', 2210264, (SELECT sum(crime_records) FROM mart_1_crimes)
+    -- 2 238 215 rows with an ID (P1) minus 77 457 repeated records: rows equal in every column
+    -- but Last outcome category, counted in the source file (exact copies alone: 27 951, P2).
+    UNION ALL SELECT 2, 'P1: crime records (ID rows minus repeated records)', 2160758,
+        (SELECT sum(crime_records) FROM mart_1_crimes)
     UNION ALL SELECT 2, 'P2: crimes (distinct IDs)', 2141607, (SELECT sum(crimes_with_id) FROM m3)
     UNION ALL SELECT 2, 'P9: charged crimes', 222593, (SELECT sum(charged) FROM m3)
     UNION ALL SELECT 2, 'P4: crimes with an outcome', 1446195,

@@ -13,7 +13,8 @@ import pytest
 from crime_pipeline import db
 from crime_pipeline.cli import EXIT_FAILURE, EXIT_OK, EXIT_REPORT_FAILED, main
 from crime_pipeline.config import Settings
-from crime_pipeline.importer import import_file
+from crime_pipeline.importer import ImportResult, import_locked
+from crime_pipeline.lock import exclusive
 from crime_pipeline.monthly import run_monthly
 
 pytestmark = pytest.mark.integration
@@ -53,6 +54,12 @@ def outcomes(folder: Path, crime_ids: list[str], month: str = "2016-03") -> Path
         for i in crime_ids
     ]
     return write(folder / f"{month}-london-outcomes.csv", [OUTCOMES_HEADER, *rows])
+
+
+def import_file(settings: Settings, path: Path) -> ImportResult:
+    """Import one file the way the import command does: under the lock."""
+    with exclusive(settings) as conn:
+        return import_locked(conn, path)
 
 
 @pytest.fixture
@@ -256,6 +263,28 @@ def test_month_report_notes_crimes_that_failed_while_outcomes_were_loaded(
             "loaded. Its outcomes are loaded") in out
 
 
+def test_a_file_type_missing_after_the_previous_month_is_warned_about(cli_env: Settings, capsys):
+    """Street and outcomes were loaded for February, only outcomes come for March: the run
+    stays SUCCESS, and both reports warn about a possibly incomplete delivery. No warning for
+    stop and search, which the previous month did not have either."""
+    street(cli_env.incoming_dir, [street_row("a1", month="2016-02")], month="2016-02")
+    outcomes(cli_env.incoming_dir, ["a1"], month="2016-02")
+    assert main(["run-monthly"]) == EXIT_OK
+    outcomes(cli_env.incoming_dir, ["a1"], month="2016-03")
+    capsys.readouterr()
+
+    assert main(["run-monthly"]) == EXIT_OK
+    run = capsys.readouterr().out
+    assert main(["report", "--month", "2016-03"]) == EXIT_OK
+    month = capsys.readouterr().out
+
+    warning = ("- 2016-03: no successful street import, although 2016-02 had one. "
+               "The delivery may be incomplete.")
+    assert "- Status: **SUCCESS**" in run
+    assert warning in run and warning in month
+    assert "stop_search" not in run.split("## Notes")[1].split("##")[0]
+
+
 def test_month_report_names_an_import_whose_table_rows_differ(cli_env: Settings, capsys):
     imported = import_file(cli_env, street(cli_env.data_dir, [street_row("a1"), street_row("b2")]))
     with db.connect(cli_env) as conn:
@@ -292,7 +321,7 @@ def test_run_monthly_writes_a_run_report_also_for_failed_and_no_new_data_runs(
     assert "| SUCCESS | 1 |\n| SKIPPED | 0 |\n| FAILED | 1 |\n| Total | 2 |" in failed_run
     # The column label states that the total covers successful imports.
     assert ("| File type | Files | Rows read by successful imports | ASB | Rejected | "
-            "Copies removed | Loaded |") in failed_run
+            "Duplicates removed | Loaded |") in failed_run
     assert "| outcomes | 1 | 2 | 0 | 0 | 0 | 2 |\n| Total | 1 | 2 | 0 | 0 | 0 | 2 |" in failed_run
     assert "| 2016-03-london-street.csv | 2016-03 | the file has a header but no records" in failed_run
     assert "- 2016-03: the latest street import FAILED" in failed_run

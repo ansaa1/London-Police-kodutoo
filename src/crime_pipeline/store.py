@@ -70,6 +70,15 @@ def active_sha256(conn: psycopg.Connection, file_type: str, period: date) -> str
     return row[0] if row else None
 
 
+def active_import(conn: psycopg.Connection, file_type: str, period: date) -> tuple[int, int] | None:
+    """Id and rows loaded of the active import (latest SUCCESS) of this file type and period."""
+    return conn.execute(
+        "SELECT id, rows_loaded FROM import_run WHERE file_type = %s AND period = %s "
+        "AND status = 'SUCCESS' ORDER BY id DESC LIMIT 1",
+        (file_type, period),
+    ).fetchone()
+
+
 def finish_run(
     conn: psycopg.Connection,
     run_id: int,

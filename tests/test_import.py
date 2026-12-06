@@ -1,4 +1,4 @@
-"""import_file on a fresh test database: the status and data changes for one monthly file.
+"""Importing one monthly file on a fresh test database: the status and data changes for one monthly file.
 
 Needs `docker compose up -d db` and a .env.
 """
@@ -13,7 +13,8 @@ import pytest
 from crime_pipeline import db
 from crime_pipeline.cli import EXIT_FAILURE, main
 from crime_pipeline.config import Settings
-from crime_pipeline.importer import import_file
+from crime_pipeline.importer import ImportResult, import_locked
+from crime_pipeline.lock import exclusive
 
 pytestmark = pytest.mark.integration
 
@@ -45,6 +46,12 @@ def write_march(folder: Path, rows: list[str]) -> Path:
     path = folder / "2016-03-london-street.csv"
     path.write_text("\n".join([STREET_HEADER, *rows]) + "\n", encoding="utf-8")
     return path
+
+
+def import_file(settings: Settings, path: Path) -> ImportResult:
+    """Import one file the way the import command does: under the lock."""
+    with exclusive(settings) as conn:
+        return import_locked(conn, path)
 
 
 @pytest.fixture
@@ -119,6 +126,43 @@ def test_changed_file_for_the_same_month_replaces_the_period(database: Settings,
     assert second.status == "SUCCESS"
     with db.connect(database) as conn:
         assert [(row[1], row[2]) for row in crimes(conn)] == [(second.run_id, "c3")]
+
+
+def test_much_smaller_file_fails_and_keeps_the_loaded_month(database: Settings, tmp_path: Path):
+    """sharp_drop_in_rows: a well-formed file with fewer than 50% of the rows of the active
+    import of its month is stopped before the old rows are deleted, so the month and the
+    year-over-year data mart stay as they were."""
+    import_file(database, write_march(tmp_path / "full", [street_row(hex_id(i)) for i in range(10)]))
+    with db.connect(database) as conn:
+        before = crimes(conn)
+        mart_before = conn.execute("SELECT * FROM mart_2_year_over_year").fetchall()
+        active_id = conn.execute("SELECT max(id) FROM import_run").fetchone()[0]
+
+    result = import_file(database, write_march(tmp_path / "cut", [street_row(hex_id(i)) for i in range(4)]))
+
+    assert result.status == "FAILED"
+    assert result.error == (
+        f"4 rows to load, fewer than 50% of the 10 rows of the active street import of 2016-03 "
+        f"(import {active_id}); the loaded month is kept, check the source file"
+    )
+    with db.connect(database) as conn:
+        assert crimes(conn) == before
+        assert conn.execute("SELECT * FROM mart_2_year_over_year").fetchall() == mart_before
+        assert conn.execute(
+            "SELECT check_id, severity FROM quality_count WHERE import_run_id = %s AND severity = 'FATAL'",
+            (result.run_id,),
+        ).fetchall() == [("sharp_drop_in_rows", "FATAL")]
+
+
+def test_file_with_half_of_the_rows_of_the_active_import_is_loaded(database: Settings, tmp_path: Path):
+    """Exactly 50% of the earlier row count is allowed."""
+    import_file(database, write_march(tmp_path / "full", [street_row(hex_id(i)) for i in range(10)]))
+
+    result = import_file(database, write_march(tmp_path / "half", [street_row(hex_id(i)) for i in range(5)]))
+
+    assert result.status == "SUCCESS"
+    with db.connect(database) as conn:
+        assert len(crimes(conn)) == 5
 
 
 def test_earlier_content_delivered_again_replaces_the_newer_one(database: Settings, tmp_path: Path):

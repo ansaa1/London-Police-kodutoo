@@ -55,13 +55,13 @@ def month_report(conn: psycopg.Connection, month: date) -> str:
         return "\n".join([*lines, "No imports for this data month.", ""])
     lines += ["## Imports", "", *_table(
         ["Import", "Run", "File", "Status", "Active", "Replaced earlier", "Read", "ASB",
-         "Rejected", "Copies removed", "Loaded", "In table", "Error"],
+         "Rejected", "Duplicates removed", "Loaded", "In table", "Error"],
         [[i["import_run_id"], i["monthly_run_id"], i["file_name"], i["status"],
           _yes(i["is_active"]), _yes(i["replaced_previous"]), i["rows_read"], i["rows_asb"],
           i["rows_rejected"], i["rows_duplicates_removed"], i["rows_loaded"],
           i["rows_in_table"], _one_line(i["error_message"])] for i in imports],
     ), ""]
-    lines += _notes(_failed_street_notes(conn, [month]))
+    lines += _notes(_missing_file_notes(conn, [month]) + _failed_street_notes(conn, [month]))
     quality = _rows(
         conn,
         "SELECT * FROM report_quality WHERE data_month = %s ORDER BY import_run_id, check_id",
@@ -122,7 +122,7 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
     if volume:
         lines += [*_table(
             ["File type", "Files", "Rows read by successful imports", "ASB", "Rejected",
-             "Copies removed", "Loaded"],
+             "Duplicates removed", "Loaded"],
             [[v["file_type"], v["files"], v["read"], v["asb"], v["rejected"], v["removed"],
               v["loaded"]] for v in volume]
             + [["Total", run["files_success"], run["rows_read"], run["rows_asb"],
@@ -143,7 +143,10 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
     failed_street_months = sorted(
         {i["data_month"] for i in failed if i["file_type"] == "street"}
     )
-    lines += _notes(_failed_street_notes(conn, failed_street_months))
+    run_months = sorted({i["data_month"] for i in imports if i["data_month"]})
+    lines += _notes(
+        _missing_file_notes(conn, run_months) + _failed_street_notes(conn, failed_street_months)
+    )
     quality = _rows(
         conn,
         "SELECT check_id, severity, sum(count) AS count FROM report_quality "
@@ -165,6 +168,21 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
 
 
 # Shared parts --------------------------------------------------------------------------------
+
+
+def _missing_file_notes(conn: psycopg.Connection, months: list[date]) -> list[str]:
+    """A warning for every file type that the previous month had and these months lack."""
+    missing = _rows(
+        conn,
+        "SELECT * FROM report_missing_file WHERE data_month = ANY(%s) "
+        "ORDER BY data_month, file_type",
+        months,
+    )
+    return [
+        f"- {m['data_month']:%Y-%m}: no successful {m['file_type']} import, although "
+        f"{m['previous_month']:%Y-%m} had one. The delivery may be incomplete."
+        for m in missing
+    ]
 
 
 def _failed_street_notes(conn: psycopg.Connection, months: list[date]) -> list[str]:

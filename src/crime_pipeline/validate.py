@@ -200,11 +200,16 @@ def _street(
     crimes, rejected = _reject(
         frame[~is_asb], [("invalid_month", "Month", _month_check(source.period))], findings
     )
-    # An exact copy (all source columns as read, before any change) of a row with a Crime ID is
-    # the same crime record twice: it is removed and counted.
-    is_copy = crimes.duplicated(keep="first") & (crimes["Crime ID"] != "")
-    findings.add("exact_copy_removed", INFO, "Crime ID", crimes.loc[is_copy, "Crime ID"],
-                 "exact copy removed")
+    # A copy of a row with a Crime ID is the same crime record twice: it is removed and counted.
+    # The columns are compared as read, before any change. Last outcome category is left out:
+    # the source repeats a record with an older or newer status (often "Status update
+    # unavailable" or "Under investigation"), and that column is not loaded.
+    is_copy = (
+        crimes.drop(columns="Last outcome category").duplicated(keep="first")
+        & (crimes["Crime ID"] != "")
+    )
+    findings.add("duplicate_record_removed", INFO, "Crime ID", crimes.loc[is_copy, "Crime ID"],
+                 "copy of an earlier record, removed")
     crimes = crimes[~is_copy]
 
     _trimmed(crimes, "Month", findings)
@@ -230,11 +235,19 @@ def _street(
     unknown_area = area.notna() & ~area.isin(LONDON_BOROUGHS | OUTSIDE_LONDON_AREAS)
     findings.add("unknown_area", WARN, "LSOA name", name[unknown_area],
                  "area " + area[unknown_area] + " is not known, borough unknown (NULL)")
+    # Borough: a London borough, Outside London only for an area known to be outside London,
+    # else unknown (no name, a name not matching the pattern, or an unknown area).
+    borough = area.where(area.isin(LONDON_BOROUGHS)).mask(
+        area.isin(OUTSIDE_LONDON_AREAS), OUTSIDE_LONDON
+    )
     filled = crimes[LOCATION_COLUMNS].apply(lambda column: column.str.strip() != "")
     partly = filled.any(axis=1) & ~filled.all(axis=1)
     findings.add("partial_location", WARN, ", ".join(LOCATION_COLUMNS),
                  crimes.loc[partly, LOCATION_COLUMNS].agg(" | ".join, axis=1),
                  "location columns partly filled, loaded as they are")
+    nowhere = ~filled.any(axis=1)
+    findings.add("no_location", INFO, ", ".join(LOCATION_COLUMNS),
+                 crimes.loc[nowhere, "Crime ID"], "no location, loaded with an unknown location")
     crime_type = crimes["Crime type"]
     findings.add("missing_crime_type", WARN, "Crime type", crime_type[crime_type == ""],
                  "missing, crime type unknown (NULL)")
@@ -244,9 +257,10 @@ def _street(
 
     rows = [
         (_or_none(crime_id), source.period, _or_none(police_force), _or_none(lsoa_code),
-         _or_none(lsoa_name), _borough(lsoa_name), _or_none(crime_type))
-        for crime_id, police_force, lsoa_code, lsoa_name, crime_type in zip(
-            crime_id, reported_by, code, name, crime_type
+         _or_none(lsoa_name), None if pd.isna(borough_name) else borough_name,
+         _or_none(crime_type))
+        for crime_id, police_force, lsoa_code, lsoa_name, borough_name, crime_type in zip(
+            crime_id, reported_by, code, name, borough, crime_type
         )
     ]
     counts = Counts(
@@ -398,19 +412,12 @@ def _read(path: Path, expected: tuple[str, ...]) -> pd.DataFrame:
 
 
 def _fields(line: str) -> list[str]:
+    # The csv module is only needed for quoted fields; a plain split gives the same fields and
+    # is several times faster. "\r" ends a record for csv and an empty line has no fields, so
+    # both still go through csv.
+    if line and '"' not in line and "\r" not in line:
+        return line.split(",")
     return next(csv.reader([line]), [])
-
-
-def _borough(lsoa_name: str) -> str | None:
-    """Borough from the LSOA name. NULL when there is no name, it does not match (invalid_lsoa_name)
-    or its area is unknown (unknown_area): Outside London only for an area known to be outside."""
-    match = LSOA_NAME_PATTERN.fullmatch(lsoa_name)
-    if not match:
-        return None
-    area = match.group(1)
-    if area in LONDON_BOROUGHS:
-        return area
-    return OUTSIDE_LONDON if area in OUTSIDE_LONDON_AREAS else None
 
 
 def _month_check(period: date) -> Callable[[str], str | None]:

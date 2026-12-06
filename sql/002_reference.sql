@@ -82,3 +82,8 @@ INSERT INTO search_outcome (outcome, category) VALUES
     ('Offender cautioned', 'other'),
     ('Article found - Detailed outcome unavailable', 'unknown')
 ON CONFLICT (outcome) DO NOTHING;
+
+-- The reference tables have 8-23 rows and change only here, too few changes for autovacuum to
+-- ever analyze them; without statistics the planner guesses their size. The effect on the
+-- query plans has not been measured.
+ANALYZE crime_type, outcome_type, search_outcome;

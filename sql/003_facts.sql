@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS crime (
 );
 
 COMMENT ON TABLE crime IS
-    'One crime record (non-ASB row of the street file); exact copies removed. '
+    'One crime record (non-ASB row of the street file). A row with a Crime ID that equals an earlier '
+    'row in every source column but Last outcome category is the same record and is not loaded. '
     'crime_id repeats: several records of one crime are always in the same month and LSOA.';
 COMMENT ON COLUMN crime.crime_id IS 'Source Crime ID, kept as is. NULL for a crime without an ID.';
 COMMENT ON COLUMN crime.police_force IS 'Source Reported by.';

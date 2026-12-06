@@ -142,7 +142,7 @@ Igal lähteveerul on kirjas:
 
 **Read:**
 - `Crime type` = `Anti-social behaviour` on ASB-rida, mida ei laadita. Read loendatakse ja kontrollitakse, et ASB ⇔ `Crime ID` puudub (P1).
-- Kui sama `Crime ID`-ga rea kõik 12 lähteveergu on samad, eemaldatakse koopiad ja alles jääb üks rida (P2).
+- Kui sama `Crime ID`-ga read on kõigis lähteveergudes peale `Last outcome category` samad, on see sama kuriteokirje. Korduvad read eemaldatakse ja alles jääb esimene. Allikas kordab kirjet vanema või uuema seisuga (sageli `Status update unavailable` või `Under investigation`), aga seda veergu ei laadita. Võrdlus tehakse enne igasugust muutmist. Sama ID-ga, aga teise kuriteoliigi või asukohaga read ning ID-ta read jäävad alles (P2). Profileerimisel loendati ainult täiesti identseid ridu: 27 951. Uue reegliga eemaldatakse kokku 77 457 rida.
 
 | # | Lähteveerg | Laaditakse | Tüüp | Kohustuslik | Reegel | Kui puudub | Kui vigane |
 |---|---|---|---|---|---|---|---|
@@ -214,20 +214,20 @@ Tulemuse puudumine käib siin teisiti kui menetlustulemuste failis. Andmelett 5 
 | Faili tuvastus | fail, enne lugemist | Fail on olemas ja pole tühi. Sama sisuga faili (SHA-256) pole varem imporditud. Periood on failinimest tuvastatav | Faili ei impordita |
 | Faili struktuur | fail, struktuur | Kodeering, päis vastab oodatud veergudele, CSV on parsitav (L1, L2, S1) | Faili import katkeb |
 | Kirjed | kirje, Pythonis | Väljade lepingu reeglid, ASB tuvastus, kuu = faili periood | Kirje kohta tehakse otsus lepingu järgi |
-| Ridade arvestus | fail, koondotsus | Loetud = laaditud + tagasi lükatud + ASB + eemaldatud koopiad. Tagasilükatute osakaal jääb alla läve | Kogu fail lükatakse tagasi, andmeid ei muudeta |
+| Ridade arvestus | fail, koondotsus | Loetud = laaditud + tagasi lükatud + ASB + eemaldatud korduvkirjed. Tagasilükatute osakaal jääb alla läve. Asendusfail ei tohi olla järsult väiksem kui sama kuu aktiivne import | Kogu fail lükatakse tagasi, andmeid ei muudeta |
 | Seosed | seos, SQL pärast laadimist | Seoseta tulemused (P4) ja negatiivsed ajavahed (P11), kumbki **eraldi loendurina** | Ei blokeeri, ainult loendatakse |
 
-Täpsete koopiate tuvastamine (P2) vajab kogu faili, seega toimub see kirjekontrollide ja ridade arvestuse vahel.
+Korduvkirjete tuvastamine (P2) vajab kogu faili, seega toimub see kirjekontrollide ja ridade arvestuse vahel. Mahu võrdlus aktiivse impordiga (`sharp_drop_in_rows`) toimub pärast valideerimist ja enne vana perioodi kustutamist.
 
 ### Tasemed
 
 | Tase | Tähendus | Näide |
 |---|---|---|
-| INFO | Oodatud olukord, kirje laaditakse või jäetakse lepingu järgi välja | ASB-rida, eemaldatud täpne koopia |
+| INFO | Oodatud olukord, kirje laaditakse või jäetakse lepingu järgi välja | ASB-rida, eemaldatud korduvkirje, asukohata kuritegu |
 | WARN | Kirje laaditakse muutmata, aga midagi on ootamatut | Tundmatu `Crime type`, vigane `Crime ID`, seoseta tulemus |
 | FIX | Väärtus asendatakse NULL-iga, kirje laaditakse | Vigane `LSOA code` → NULL |
 | REJECT | Kirjet ei laadita | Puuduv `Month`, kuu ≠ faili periood |
-| FATAL | Faili import ebaõnnestub | Vale päis, tagasilükkamise lävi ületatud |
+| FATAL | Faili import ebaõnnestub | Vale päis, tagasilükkamise lävi ületatud, asendusfailis järsult vähem ridu |
 
 ### Kontrollid
 
@@ -244,8 +244,9 @@ Kontrolli nimi on sama koodis, kvaliteedilogi veerus `check_id` ja aruande kvali
 | `unexpected_header` | Päis vastab oodatud veergudele (nimed ja järjekord) | FATAL | L3, N5 |
 | `malformed_csv_line` | Igal kirjel on sama arv välju kui päises ja CSV on parsitav | FATAL | S1, S2 |
 | `no_records` | Failis on vähemalt üks kirje. Ainult päisega fail võib tähendada puudulikku väljavõtet ega tohi olemasolevat perioodi tühjaks teha. Kui allikas kinnitab, et tühi periood on lubatud, vaadatakse reegel üle | FATAL | N3 |
-| `row_balance` | Loetud = ASB + tagasi lükatud + eemaldatud koopiad + laaditud. Iga lähterida läheb täpselt ühte arvestusrühma, valik käib selles järjekorras. `Crime type` = ASB tähendab alati rühma ASB, ka siis, kui real on ootamatult `Crime ID` (vastuolu läheb eraldi hoiatuste loendurisse, `asb_row_with_crime_id`). Tagasi lükatud rida loetakse üks kord ka mitme vea korral. Säilitatud koopiad (outcomes, läbiotsimised) on rühmas „laaditud”. Probleemide loendurid on arvestusrühmast eraldi ja käivad kontrolli kaupa | FATAL (programmiviga) | – |
+| `row_balance` | Loetud = ASB + tagasi lükatud + eemaldatud korduvkirjed + laaditud. Iga lähterida läheb täpselt ühte arvestusrühma, valik käib selles järjekorras. `Crime type` = ASB tähendab alati rühma ASB, ka siis, kui real on ootamatult `Crime ID` (vastuolu läheb eraldi hoiatuste loendurisse, `asb_row_with_crime_id`). Tagasi lükatud rida loetakse üks kord ka mitme vea korral. Säilitatud koopiad (outcomes, läbiotsimised) on rühmas „laaditud”. Probleemide loendurid on arvestusrühmast eraldi ja käivad kontrolli kaupa | FATAL (programmiviga) | – |
 | `too_many_rejected_rows` | Tagasi lükatud / (loetud − ASB) on üle **1%** | FATAL | [Tagasilükkamise lävi](#tagasilükkamise-lävi) |
+| `sharp_drop_in_rows` | Laaditavaid ridu on alla **50%** sama failitüübi ja kuu aktiivse (viimase eduka) impordi laaditud ridadest. Vana kuu jääb alles | FATAL | [Asendusfaili mahukontroll](#asendusfaili-mahukontroll) |
 
 #### Kirjetasand
 
@@ -263,7 +264,8 @@ Kontrolli nimi on sama koodis, kvaliteedilogi veerus `check_id` ja aruande kvali
 | `partial_location` | street | Asukohaveerud (koordinaadid, LSOA kood, nimi) on osaliselt täidetud. Laaditakse nii, nagu on | WARN | V7 |
 | `missing_crime_type` | street | `Crime type` puudub → NULL | WARN | N5 |
 | `unknown_category` | kõik | **Mittetühi** kategooria väärtus (`Crime type`, `Outcome type`, `Outcome`) puudub vastavustabelist. Laaditakse muutmata, kategooria on teadmata. Tühja väärtust käsitlevad `missing_crime_type`, `missing_outcome_type` ja `missing_search_outcome` | WARN | N5 |
-| `exact_copy_removed` | street | Täpne koopia eemaldatakse | INFO | P2 |
+| `duplicate_record_removed` | street | Sama `Crime ID`-ga rida, mis on kõigis lähteveergudes peale `Last outcome category` sama mis varasem rida, eemaldatakse | INFO | P2 |
+| `no_location` | street | Kuriteol pole ühtegi asukohaveergu (koordinaadid, LSOA kood ja nimi). Laaditakse teadmata asukohaga ja loendatakse, et maht oleks aruandes näha | INFO | V7 |
 | `outcome_without_crime_id` | outcomes | `Crime ID` puudub | REJECT | outcomes-leping |
 | `missing_outcome_type` | outcomes | `Outcome type` puudub | REJECT | väljade leping |
 | `exact_copy_kept` | outcomes, läbiotsimised | Täpne koopia säilitatakse ja loendatakse | INFO | P3, P5 |
@@ -284,6 +286,12 @@ Tekstilise tühja väärtuse tähise kontroll (nt `NA` → NULL) jäeti välja: 
 ### Tagasilükkamise lävi
 
 Fail ebaõnnestub, kui tagasi lükatud ridu on üle **1%** loetud ridadest, millest on maha arvatud ASB. Lävi on kõigil failitüüpidel sama. Profileerimise järgi oleks praegustes andmetes tagasi lükatud 0 rida, nii et 1% on selge kõrvalekalle. Üksikud vigased read importi siiski ei peata. ASB-ridu nimetajas ei ole, sest neid ei laadita kunagi.
+
+### Asendusfaili mahukontroll
+
+Kui sama failitüübi ja kuu kohta on juba aktiivne import, võrreldakse uue faili laaditavate ridade arvu selle impordi laaditud ridadega. Kui uusi ridu on alla 50%, import ebaõnnestub enne vana perioodi kustutamist ja kuu andmed jäävad muutmata. Täpselt 50% on lubatud. Esimesel laadimisel võrdlust ei tehta. Logisse ja veateatesse lähevad uus ja varasem ridade arv, võrreldud impordi id ja kuu ning põhjus.
+
+50% on kaitselävi kärbitud või poolikult tarnitud faili vastu, mitte statistiline piir. Kui allikas on mahtu põhjendatult vähendanud, tuleb kõigepealt lähtefail üle kontrollida. Alles siis saab muuta läve ja faili uuesti importida. 1% tagasilükkamise lävi kehtib edasi eraldi.
 
 ### Logimine
 
