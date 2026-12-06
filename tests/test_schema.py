@@ -71,7 +71,7 @@ SUCCESS_RUN = """
 
 
 def test_success_needs_all_counters_and_balance(fresh_database: Settings):
-    """K4.1 in the database: a missing counter must not slip through as UNKNOWN."""
+    """row_balance in the database: a missing counter must not slip through as UNKNOWN."""
     assert main(["init-db"]) == EXIT_OK
     with db.connect(fresh_database, autocommit=True) as conn:
         conn.execute(SUCCESS_RUN, (10, 0, 1, 0, 9))  # a group that does not occur is 0

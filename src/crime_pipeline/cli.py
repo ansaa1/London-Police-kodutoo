@@ -25,7 +25,7 @@ from crime_pipeline.schedule import serve
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
-# run-monthly: the run did not fail, but its report could not be written (6e)
+# run-monthly: the run result is saved, only its report could not be written
 EXIT_REPORT_FAILED = 2
 
 log = logging.getLogger("crime_pipeline")

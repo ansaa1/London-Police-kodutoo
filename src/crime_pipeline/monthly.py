@@ -1,7 +1,7 @@
 """One automatic run (run-monthly): find the new files of the input folder and import them.
 
 The run is one monthly_run row; every file it imports is an import_run row linked to it,
-so the import report (stage 6) can read the result of a run from the database.
+so the import report can read the result of a run from the database.
 """
 
 import contextlib
@@ -21,10 +21,10 @@ from crime_pipeline.validate import FileRejected
 
 log = logging.getLogger(__name__)
 
-# Within a month: crimes before outcomes before stop and search (decision O4, plan stage 4).
+# Within a month: crimes before outcomes before stop and search.
 TYPE_ORDER = {"street": 0, "outcomes": 1, "stop_search": 2}
 
-# Waits before the 2nd and 3rd attempt when the database connection is lost (5d).
+# Waits before the 2nd and 3rd attempt when the database connection is lost.
 RETRY_DELAYS = (60, 300)
 
 
@@ -44,12 +44,13 @@ class ReportedRun:
 def run_and_report(
     settings: Settings, sleep: Callable[[float], None] = time.sleep
 ) -> ReportedRun:
-    """run-monthly, then its run report (6.8). The report is built after the result of the
-    run is saved: if it cannot be written, the error is logged on its own and the data and
-    the status of the run stay as they are (user decision on 6e).
+    """Run run-monthly, then write its run report. The report is built after the result of
+    the run is saved: if it cannot be written, the error is logged on its own and the data
+    and the status of the run stay as they are.
 
-    A run stopped by an error that was saved as FAILED gets its report too, then the error is
-    raised as it was (V1). If the database is gone, `report --run ID` builds it later."""
+    A run stopped by an error and saved as FAILED gets its report too; then the original
+    error is raised. If the database is unavailable, `crime-pipeline report --run ID`
+    builds the report later."""
     started: list[int] = []
     try:
         result = run_monthly_with_retry(settings, sleep, on_start=started.append)
@@ -139,7 +140,8 @@ def run_monthly(
             log.info("monthly run %d: %d new file(s) in %s", run_id, len(files), folder)
             imports = [import_locked(conn, path, run_id) for path in files]
         except Exception as exc:
-            # Best effort: if the database is gone, the next run closes this row (5c).
+            # Best effort: if the database is gone, the next run marks this row FAILED as soon
+            # as it holds the lock.
             with contextlib.suppress(psycopg.Error):
                 _finish(conn, run_id, "FAILED", f"{type(exc).__name__}: {exc}")
             raise
@@ -163,9 +165,10 @@ def _finish(conn: psycopg.Connection, run_id: int, status: str, error: str | Non
 
 
 def _new_files(conn: psycopg.Connection, folder: Path) -> list[Path]:
-    """E1-B: a file is new unless its checksum is the active import of its type and month,
-    the same rule as K1.2. A file whose name or content cannot be read is new, so that the
-    import fails it with the reason. Only visible .csv files are files of the source (C30)."""
+    """A file is new unless its checksum is the active import of its type and month, the
+    same rule the import uses to skip a file. A file whose name or content cannot be read is
+    new, so that the import fails it with the reason. Only visible .csv files are files of the
+    source."""
     return [
         path for path in folder.iterdir()
         if path.is_file() and path.suffix == ".csv" and not path.name.startswith(".")
@@ -185,7 +188,7 @@ def _is_active(conn: psycopg.Connection, path: Path) -> bool:
 
 def _order(path: Path) -> tuple:
     """Months in order, street before outcomes before stop and search. A file whose name
-    does not identify it goes last; it is imported only so that it fails (K1.3)."""
+    does not identify it goes last; it is imported only so that it fails with the reason."""
     try:
         source = identify(path)
     except FileRejected:

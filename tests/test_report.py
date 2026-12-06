@@ -1,4 +1,4 @@
-"""Import report (N4): the report views (seam S-4) and the report command (seam S-5).
+"""Import report (N4): the report views and the report command.
 
 Needs `docker compose up -d db` and a .env.
 """
@@ -69,19 +69,19 @@ def view(conn: psycopg.Connection, sql: str, *params) -> list[dict]:
     return [dict(zip(names, row)) for row in cur.fetchall()]
 
 
-# S-4: report views -----------------------------------------------------------------------
+# Report views
 
 
 def test_import_history_of_a_month_marks_the_active_import_and_replacements(
     settings: Settings, tmp_path: Path
 ):
-    """F1-B (user decision): every attempt is a row. Active is the latest SUCCESS of the file
+    """Every attempt is a row. Active is the latest SUCCESS of the file
     type and month; a later FAILED or SKIPPED attempt does not change it. "Replaced" is true
     for a SUCCESS that replaced an earlier SUCCESS of the same type and month."""
     first = import_file(settings, street(tmp_path / "1", [street_row("a1"), street_row("b2")]))
     skipped = import_file(settings, street(tmp_path / "1", [street_row("a1"), street_row("b2")]))
     second = import_file(settings, street(tmp_path / "2", [street_row("c3")]))
-    failed = import_file(settings, street(tmp_path / "3", []))  # K2.4: header only
+    failed = import_file(settings, street(tmp_path / "3", []))  # no_records: header only
 
     with db.connect(settings) as conn:
         rows = view(
@@ -99,7 +99,7 @@ def test_import_history_of_a_month_marks_the_active_import_and_replacements(
         (second.run_id, "SUCCESS", True, True),
         (failed.run_id, "FAILED", False, False),
     ]
-    # 6c (user decision): consistency only for the active import; the rows of a replaced
+    # Check consistency only for the active import. The rows of a replaced
     # import are deleted, so its rows_loaded is history, not today's row count.
     assert [(r["rows_loaded"], r["rows_in_table"], r["rows_consistent"]) for r in rows] == [
         (2, None, None), (None, None, None), (1, 1, True), (None, None, None),
@@ -121,9 +121,9 @@ def test_consistency_check_finds_a_table_that_differs_from_the_import_log(settin
 
 
 def test_run_log_shows_each_run_with_files_by_status_and_the_loaded_volume(settings: Settings):
-    """N4.1 run log: every run, its result, NO_NEW_DATA and infrastructure errors. Volume
+    """The run log includes runs with no new data and infrastructure failures. Volume
     counts only successful imports: a FAILED file loaded nothing."""
-    street(settings.incoming_dir, [])  # K2.4: FAILED
+    street(settings.incoming_dir, [])  # no_records: FAILED
     outcomes(settings.incoming_dir, ["a1", "b2", "c3"])
     first = run_monthly(settings)
     second = run_monthly(settings)
@@ -168,20 +168,20 @@ def test_quality_views_carry_the_run_month_and_file_of_each_finding(settings: Se
 
     assert counts == [
         {"monthly_run_id": result.run_id, "data_month": MARCH, "file_type": "street",
-         "file_name": "2016-03-london-street.csv", "check_id": "K3.21", "severity": "WARN",
+         "file_name": "2016-03-london-street.csv", "check_id": "unknown_area", "severity": "WARN",
          "count": 7},
     ]
     assert [(e["check_id"], e["line_number"], e["value"]) for e in examples] == [
-        ("K3.21", n, "Camdne 001A") for n in range(2, 7)
+        ("unknown_area", n, "Camdne 001A") for n in range(2, 7)
     ]
     assert {(e["monthly_run_id"], e["data_month"]) for e in examples} == {(result.run_id, MARCH)}
 
 
-# S-5: report command ------------------------------------------------------------------------
+# Report command
 
 
 def unknown_area_rows(start: int, n: int, month: str = "2016-03") -> list[str]:
-    """K3.21 WARN: the area of the LSOA name is not known."""
+    """unknown_area WARN: the area of the LSOA name is not known."""
     return [
         street_row(f"{i:064x}", month, lsoa_name="Camdne 001A") for i in range(start, start + n)
     ]
@@ -196,7 +196,6 @@ def cli_env(settings: Settings, monkeypatch) -> Settings:
 def test_month_report_is_printed_and_written_and_rebuilding_updates_the_same_file(
     cli_env: Settings, capsys
 ):
-    """F3 (user decision): DATA_DIR/reports/month-YYYY-MM.md; building it again updates it."""
     first_import = import_file(cli_env, street(cli_env.data_dir / "1", [street_row("a1")]))
 
     assert main(["report", "--month", "2016-03"]) == EXIT_OK
@@ -230,16 +229,16 @@ def test_month_report_shows_history_quality_examples_and_consistency(cli_env: Se
     assert main(["report", "--month", "2016-03"]) == EXIT_OK
     out = capsys.readouterr().out
 
-    # Imports: every attempt, the active one and the replacement marked (F1-B).
+    # Imports: every attempt, the active one and the replacement marked.
     assert (f"| {first.run_id} | – | 2016-03-london-street.csv | SUCCESS | no | no "
             "| 4 | 0 | 0 | 0 | 4 | – | |") in out
     assert (f"| {second.run_id} | – | 2016-03-london-street.csv | SUCCESS | yes | yes "
             "| 4 | 0 | 0 | 0 | 4 | 4 | |") in out
     # Quality: cases per check and import; at most 5 examples per check in the whole report,
-    # with the total number of cases (F5).
-    assert f"| {first.run_id} | 2016-03-london-street.csv | K3.21 | WARN | 4 |" in out
-    assert f"| {second.run_id} | 2016-03-london-street.csv | K3.21 | WARN | 4 |" in out
-    assert "K3.21 (WARN): 8 cases, 5 examples shown" in out
+    # with the total number of cases.
+    assert f"| {first.run_id} | 2016-03-london-street.csv | unknown_area | WARN | 4 |" in out
+    assert f"| {second.run_id} | 2016-03-london-street.csv | unknown_area | WARN | 4 |" in out
+    assert "unknown_area (WARN): 8 cases, 5 examples shown" in out
     assert out.count("| Camdne 001A |") == 5
     assert "Active imports: rows loaded = rows in the table (1 of 1 consistent)." in out
 
@@ -247,19 +246,17 @@ def test_month_report_shows_history_quality_examples_and_consistency(cli_env: Se
 def test_month_report_notes_crimes_that_failed_while_outcomes_were_loaded(
     cli_env: Settings, capsys
 ):
-    """O4-C: outcomes of a month are loaded although its street file failed; the report says so."""
-    import_file(cli_env, street(cli_env.data_dir, []))  # K2.4: FAILED
+    import_file(cli_env, street(cli_env.data_dir, []))  # no_records: FAILED
     import_file(cli_env, outcomes(cli_env.data_dir, ["a1"]))
 
     assert main(["report", "--month", "2016-03"]) == EXIT_OK
     out = capsys.readouterr().out
 
     assert ("- 2016-03: the latest street import FAILED, the crimes of this month are not "
-            "loaded. Its outcomes are loaded (decision O4-C)") in out
+            "loaded. Its outcomes are loaded") in out
 
 
 def test_month_report_names_an_import_whose_table_rows_differ(cli_env: Settings, capsys):
-    """6c: the report shows which active import does not match its table."""
     imported = import_file(cli_env, street(cli_env.data_dir, [street_row("a1"), street_row("b2")]))
     with db.connect(cli_env) as conn:
         conn.execute("DELETE FROM crime WHERE crime_id = 'b2'")
@@ -276,9 +273,9 @@ def test_month_report_names_an_import_whose_table_rows_differ(cli_env: Settings,
 def test_run_monthly_writes_a_run_report_also_for_failed_and_no_new_data_runs(
     cli_env: Settings, capsys
 ):
-    """F2 (user decision): one summary per run: status, files per status, volume, quality and
-    errors. NO_NEW_DATA and FAILED runs get a report too (6e: written after the result)."""
-    street(cli_env.incoming_dir, [])  # K2.4: FAILED
+    """One summary per run: status, files per status, volume, quality and
+    errors. NO_NEW_DATA and FAILED runs get a report too (the report is written after the result is saved)."""
+    street(cli_env.incoming_dir, [])  # no_records: FAILED
     outcomes(cli_env.incoming_dir, ["a1", "b2"])
 
     assert main(["run-monthly"]) == EXIT_FAILURE
@@ -293,13 +290,13 @@ def test_run_monthly_writes_a_run_report_also_for_failed_and_no_new_data_runs(
     assert failed_run.startswith("# Import report: run 1\n")
     assert "- Status: **FAILED**" in failed_run
     assert "| SUCCESS | 1 |\n| SKIPPED | 0 |\n| FAILED | 1 |\n| Total | 2 |" in failed_run
-    # C50 (user decision): the column says that FAILED files are not in the sum
+    # The column label states that the total covers successful imports.
     assert ("| File type | Files | Rows read by successful imports | ASB | Rejected | "
             "Copies removed | Loaded |") in failed_run
     assert "| outcomes | 1 | 2 | 0 | 0 | 0 | 2 |\n| Total | 1 | 2 | 0 | 0 | 0 | 2 |" in failed_run
-    assert "| 2016-03-london-street.csv | 2016-03 | K2.4: " in failed_run
+    assert "| 2016-03-london-street.csv | 2016-03 | the file has a header but no records" in failed_run
     assert "- 2016-03: the latest street import FAILED" in failed_run
-    assert "| K2.4 | FATAL | 1 |" in failed_run
+    assert "| no_records | FATAL | 1 |" in failed_run
     assert "- Status: **NO_NEW_DATA**" in no_new_data
     assert "Nothing was loaded." in no_new_data
 
@@ -313,15 +310,15 @@ def test_run_report_shows_at_most_five_examples_per_check_over_all_files(
     assert main(["run-monthly"]) == EXIT_OK
     out = capsys.readouterr().out
 
-    assert "| K3.21 | WARN | 8 |" in out
-    assert "- K3.21 (WARN): 8 cases, 5 examples shown" in out
+    assert "| unknown_area | WARN | 8 |" in out
+    assert "- unknown_area (WARN): 8 cases, 5 examples shown" in out
     assert out.count("| Camdne 001A |") == 5
 
 
 def test_report_failure_is_shown_apart_and_the_run_keeps_its_result(
     cli_env: Settings, capsys
 ):
-    """6e (user decision): the report is built after the import result is saved; if the file
+    """The report is built after the import result is saved; if the file
     cannot be written, that error is shown on its own and the data and status stay."""
     street(cli_env.incoming_dir, [street_row("a1")])
     (cli_env.data_dir / "reports").write_text("a file where the folder should be")
@@ -349,7 +346,7 @@ def unreadable_incoming(cli_env: Settings):
 def test_a_run_stopped_by_an_error_gets_its_report_and_keeps_its_error(
     unreadable_incoming: Settings, capsys
 ):
-    """V1 (user decision): the run is saved as FAILED after the error and the database is
+    """The run is saved as FAILED after the error and the database is
     reachable, so its run report is built. The original error and exit code 1 stay."""
     assert main(["run-monthly"]) == EXIT_FAILURE
 

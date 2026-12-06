@@ -1,10 +1,10 @@
-"""Areas of LSOA names: "<area> <3 digits><letter>" (finding P8).
+"""Areas of LSOA names: "<area> <3 digits><letter>".
 
-The borough of a crime is its area when that is one of the 33 London boroughs (decision D6).
+The borough of a crime is its area when that is one of the 33 London boroughs.
 "Outside London" is used only when the area is known to be outside London: the areas below
 are the 279 other areas of the street files 2014-06...2017-05 (all real local authority
-names, V8). An area in neither list is unknown: the borough is NULL and K3.21 warns, so a
-typo such as "Camdne" is not taken for a place outside London (decision C14).
+names, recorded by the Metropolitan Police). An area in neither list is unknown: the borough
+is NULL and unknown_area warns, so a typo such as "Camdne" is not taken for a place outside London.
 """
 
 LONDON_BOROUGHS = frozenset({

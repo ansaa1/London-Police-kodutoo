@@ -1,8 +1,7 @@
-"""File and record checks (K2, K3, K4) on one monthly file, without a database.
+"""File structure, record and row accounting checks on one monthly file, without a database.
 
-The rules come from docs/03_andmeleping.md. validate reads the whole file as text
-(decision D3-A), sorts every source line into exactly one K4.1 group and returns
-the rows to load in CRIME_COLUMNS order, with a finding per check that fired.
+Read a monthly file as text, classify each source row once, and return the rows to load
+and any findings. The checks are listed in docs/03_andmeleping.md (quality catalog).
 """
 
 import csv
@@ -17,22 +16,23 @@ import pandas as pd
 from crime_pipeline.areas import LONDON_BOROUGHS, OUTSIDE_LONDON_AREAS
 
 ASB = "Anti-social behaviour"
-# P8: LSOA name = "<area> <3 digits><letter>"; the areas are listed in areas.py (D6, C14).
+# LSOA names contain an area name followed by three digits and a letter.
 LSOA_NAME_PATTERN = re.compile(r"(.+) \d{3}[A-Z]")
 OUTSIDE_LONDON = "Outside London"
-# K3.18 (C13): a timestamp has a time, not only a date.
+# Search timestamps must include a time.
 TIME_PART_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 MONTH_PATTERN = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
-CRIME_ID_PATTERN = re.compile(r"[0-9a-f]{64}")  # P1
-LSOA_CODE_PATTERN = re.compile(r"[EW]01\d{6}")  # V9
-LOCATION_COLUMNS = ["Longitude", "Latitude", "LSOA code", "LSOA name"]  # V7
-FIRST_LINE = 2  # line 1 is the header; every record is one line (K2.3)
-MAX_REJECTED_PERCENT = 1  # K4.2, decision 10-B
-MAX_EXAMPLES = 5  # decision 11-C
+CRIME_ID_PATTERN = re.compile(r"[0-9a-f]{64}")
+LSOA_CODE_PATTERN = re.compile(r"[EW]01\d{6}")  # England (E01) or Wales (W01)
+# In the source these four are either all filled or all empty (no location).
+LOCATION_COLUMNS = ["Longitude", "Latitude", "LSOA code", "LSOA name"]
+FIRST_LINE = 2  # line 1 is the header; every record is one line (checked by malformed_csv_line)
+MAX_REJECTED_PERCENT = 1
+MAX_EXAMPLES = 5
 
 INFO, WARN, FIX, REJECT = "INFO", "WARN", "FIX", "REJECT"
 
-# K2.2: expected source header per file type, names and order.
+# Expected source header per file type, names and order.
 HEADERS = {
     "street": (
         "Crime ID", "Month", "Reported by", "Falls within", "Longitude", "Latitude", "Location",
@@ -60,7 +60,7 @@ STOP_SEARCH_COLUMNS = ("period", "object_of_search", "outcome")
 
 @dataclass(frozen=True)
 class Source:
-    """What K1 found out about the file from its name."""
+    """File type and period, taken from the file name."""
 
     file_type: str
     period: date
@@ -68,7 +68,7 @@ class Source:
 
 @dataclass(frozen=True)
 class Counts:
-    """K4.1 groups: read = asb + rejected + duplicates_removed + loaded."""
+    """Row accounting groups: read = asb + rejected + duplicates_removed + loaded."""
 
     read: int
     asb: int
@@ -80,7 +80,7 @@ class Counts:
 class FileRejected(Exception):
     """A FATAL check failed: nothing from the file is loaded.
 
-    counts and findings hold what was known at the time of failure (decision 11-C).
+    counts and findings hold what was known at the time of failure.
     """
 
     def __init__(
@@ -90,7 +90,7 @@ class FileRejected(Exception):
         counts: Counts | None = None,
         findings: dict[str, "Finding"] | None = None,
     ):
-        super().__init__(f"{check_id}: {reason}")
+        super().__init__(reason)
         self.check_id = check_id
         self.reason = reason
         self.counts = counts
@@ -99,7 +99,7 @@ class FileRejected(Exception):
 
 @dataclass(frozen=True)
 class Rejection:
-    """A source line that is not loaded because of a REJECT check (logging decision 11-C)."""
+    """A source line that is not loaded because of a REJECT check."""
 
     line_number: int
     check_id: str
@@ -118,7 +118,7 @@ class Example:
 
 @dataclass(frozen=True)
 class Finding:
-    """Total of one check, with up to MAX_EXAMPLES examples (none for INFO, decision 11-C)."""
+    """Total of one check, with up to MAX_EXAMPLES examples (none for INFO)."""
 
     check_id: str
     severity: str
@@ -169,7 +169,7 @@ class _Findings:
 
 
 def validate(path: Path, source: Source, known: Mapping[str, Set[str]]) -> Validated:
-    """Check one monthly file and return the rows to load, the K4.1 counts and the findings."""
+    """Check one monthly file and return the rows to load, the row counts and the findings."""
     frame = _read(path, HEADERS[source.file_type])
     findings = _Findings()
     validated = VALIDATORS[source.file_type](frame, source, known, findings)
@@ -178,8 +178,9 @@ def validate(path: Path, source: Source, known: Mapping[str, Set[str]]) -> Valid
     # Integer arithmetic, so exactly 1% is never rejected by a rounding error.
     if counts.rejected * 100 > MAX_REJECTED_PERCENT * countable:
         raise FileRejected(
-            "K4.2",
-            f"{counts.rejected} of {countable} rows rejected (over {MAX_REJECTED_PERCENT}%)",
+            "too_many_rejected_rows",
+            f"{counts.rejected} of {countable} rows rejected, more than the allowed "
+            f"{MAX_REJECTED_PERCENT}% (ASB rows not counted)",
             counts,
             validated.findings,
         )
@@ -190,51 +191,54 @@ def _street(
     frame: pd.DataFrame, source: Source, known: Mapping[str, Set[str]], findings: _Findings
 ) -> Validated:
     is_asb = frame["Crime type"] == ASB
-    findings.add("K3.3", INFO, "Crime type", frame.loc[is_asb, "Crime type"],
+    findings.add("asb_not_loaded", INFO, "Crime type", frame.loc[is_asb, "Crime type"],
                  "anti-social behaviour, not loaded")
     asb_id = frame.loc[is_asb, "Crime ID"]
-    findings.add("K3.5", WARN, "Crime ID", asb_id[asb_id != ""],
+    findings.add("asb_row_with_crime_id", WARN, "Crime ID", asb_id[asb_id != ""],
                  "ASB row has a Crime ID, not loaded")
-    # K4.1 order: ASB, then rejected, then removed copies, then loaded.
+    # Accounting order: ASB, then rejected, then removed copies, then loaded.
     crimes, rejected = _reject(
-        frame[~is_asb], [("K3.7", "Month", _month_check(source.period))], findings
+        frame[~is_asb], [("invalid_month", "Month", _month_check(source.period))], findings
     )
-    # 8a: an exact copy (all source columns as read, before any change) of a row with a Crime ID.
+    # An exact copy (all source columns as read, before any change) of a row with a Crime ID is
+    # the same crime record twice: it is removed and counted.
     is_copy = crimes.duplicated(keep="first") & (crimes["Crime ID"] != "")
-    findings.add("K3.14", INFO, "Crime ID", crimes.loc[is_copy, "Crime ID"], "exact copy removed")
+    findings.add("exact_copy_removed", INFO, "Crime ID", crimes.loc[is_copy, "Crime ID"],
+                 "exact copy removed")
     crimes = crimes[~is_copy]
 
     _trimmed(crimes, "Month", findings)
     code = _trimmed(crimes, "LSOA code", findings)
     crime_id = crimes["Crime ID"]
-    findings.add("K3.4", WARN, "Crime ID", crime_id[crime_id == ""],
+    findings.add("missing_crime_id", WARN, "Crime ID", crime_id[crime_id == ""],
                  "no Crime ID, loaded with NULL")
-    findings.add("K3.6", WARN, "Crime ID",
+    findings.add("invalid_crime_id", WARN, "Crime ID",
                  crime_id[(crime_id != "") & ~crime_id.str.fullmatch(CRIME_ID_PATTERN.pattern)],
                  "not 64 hex characters, loaded unchanged")
     reported_by = crimes["Reported by"]
-    findings.add("K3.8", WARN, "Reported by", reported_by[reported_by == ""],
+    findings.add("missing_police_force", WARN, "Reported by", reported_by[reported_by == ""],
                  "missing, police force unknown (NULL)")
     bad_code = (code != "") & ~code.str.fullmatch(LSOA_CODE_PATTERN.pattern)
-    findings.add("K3.9", FIX, "LSOA code", code[bad_code], "not [EW]01 + 6 digits")
+    findings.add("invalid_lsoa_code", FIX, "LSOA code", code[bad_code],
+                 "not E01 or W01 followed by 6 digits, set to NULL")
     code = code.mask(bad_code, "")
     name = crimes["LSOA name"]
-    findings.add("K3.10", WARN, "LSOA name",
+    findings.add("invalid_lsoa_name", WARN, "LSOA name",
                  name[(name != "") & ~name.str.fullmatch(LSOA_NAME_PATTERN.pattern)],
                  "not <area> <3 digits><letter>, borough unknown (NULL)")
     area = name.str.extract(f"^{LSOA_NAME_PATTERN.pattern}$", expand=False)
     unknown_area = area.notna() & ~area.isin(LONDON_BOROUGHS | OUTSIDE_LONDON_AREAS)
-    findings.add("K3.21", WARN, "LSOA name", name[unknown_area],
+    findings.add("unknown_area", WARN, "LSOA name", name[unknown_area],
                  "area " + area[unknown_area] + " is not known, borough unknown (NULL)")
     filled = crimes[LOCATION_COLUMNS].apply(lambda column: column.str.strip() != "")
     partly = filled.any(axis=1) & ~filled.all(axis=1)
-    findings.add("K3.11", WARN, ", ".join(LOCATION_COLUMNS),
+    findings.add("partial_location", WARN, ", ".join(LOCATION_COLUMNS),
                  crimes.loc[partly, LOCATION_COLUMNS].agg(" | ".join, axis=1),
                  "location columns partly filled, loaded as they are")
     crime_type = crimes["Crime type"]
-    findings.add("K3.12", WARN, "Crime type", crime_type[crime_type == ""],
+    findings.add("missing_crime_type", WARN, "Crime type", crime_type[crime_type == ""],
                  "missing, crime type unknown (NULL)")
-    findings.add("K3.13", WARN, "Crime type",
+    findings.add("unknown_category", WARN, "Crime type",
                  crime_type[(crime_type != "") & ~crime_type.isin(known.get("crime_type", ()))],
                  "not in the mapping table, category unknown")
 
@@ -261,22 +265,26 @@ def _outcomes(
     outcomes, rejected = _reject(
         frame,
         [
-            ("K3.7", "Month", _month_check(source.period)),
-            ("K3.15", "Crime ID", lambda value: None if value else "missing, cannot be linked"),
-            ("K3.16", "Outcome type", lambda value: None if value else "missing outcome type"),
+            ("invalid_month", "Month", _month_check(source.period)),
+            ("outcome_without_crime_id", "Crime ID",
+             lambda value: None if value else "missing, cannot be linked"),
+            ("missing_outcome_type", "Outcome type",
+             lambda value: None if value else "missing outcome type"),
         ],
         findings,
     )
-    # 8b: exact copies are kept (an outcome row is an event without its own ID) and counted.
+    # Exact copies are kept and counted: an outcome row is an event without its own ID, so two
+    # identical rows can be two events.
     is_copy = outcomes.duplicated(keep="first")
-    findings.add("K3.17", INFO, "Crime ID", outcomes.loc[is_copy, "Crime ID"], "exact copy kept")
+    findings.add("exact_copy_kept", INFO, "Crime ID", outcomes.loc[is_copy, "Crime ID"],
+                 "exact copy kept")
     _trimmed(outcomes, "Month", findings)
     crime_id = outcomes["Crime ID"]
-    findings.add("K3.6", WARN, "Crime ID",
+    findings.add("invalid_crime_id", WARN, "Crime ID",
                  crime_id[~crime_id.str.fullmatch(CRIME_ID_PATTERN.pattern)],
                  "not 64 hex characters, loaded unchanged")
     outcome_type = outcomes["Outcome type"]
-    findings.add("K3.13", WARN, "Outcome type",
+    findings.add("unknown_category", WARN, "Outcome type",
                  outcome_type[~outcome_type.isin(known.get("outcome_type", ()))],
                  "not in the mapping table, category unknown")
     rows = [(i, source.period, t) for i, t in zip(crime_id, outcome_type)]
@@ -294,22 +302,22 @@ def _stop_search(
     frame: pd.DataFrame, source: Source, known: Mapping[str, Set[str]], findings: _Findings
 ) -> Validated:
     searches, rejected = _reject(
-        frame, [("K3.18", "Date", _date_check(source.period))], findings
+        frame, [("invalid_search_date", "Date", _date_check(source.period))], findings
     )
-    # 8c: exact copies are kept (a search may cover several people) and counted.
+    # Exact copies are kept and counted: identical rows can be searches of different people.
     is_copy = searches.duplicated(keep="first")
-    findings.add("K3.17", INFO, "Date", searches.loc[is_copy, "Date"], "exact copy kept")
+    findings.add("exact_copy_kept", INFO, "Date", searches.loc[is_copy, "Date"], "exact copy kept")
     _trimmed(searches, "Date", findings)
     purpose = searches["Object of search"]
-    findings.add("K3.19", INFO, "Object of search", purpose[purpose == ""],
+    findings.add("missing_search_purpose", INFO, "Object of search", purpose[purpose == ""],
                  "missing, purpose unknown (NULL)")
     outcome = searches["Outcome"]
-    findings.add("K3.20", WARN, "Outcome", outcome[outcome == ""],
+    findings.add("missing_search_outcome", WARN, "Outcome", outcome[outcome == ""],
                  "missing, outcome unknown (NULL)")
-    findings.add("K3.13", WARN, "Outcome",
+    findings.add("unknown_category", WARN, "Outcome",
                  outcome[(outcome != "") & ~outcome.isin(known.get("search_outcome", ()))],
                  "not in the mapping table, category unknown")
-    # The month comes from the file period: Date is checked, not loaded (S1-A).
+    # The month comes from the file period: Date is checked, not loaded.
     rows = [(source.period, _or_none(p), _or_none(o)) for p, o in zip(purpose, outcome)]
     counts = Counts(
         read=len(frame),
@@ -342,40 +350,50 @@ def _reject(
 
 
 def _trimmed(frame: pd.DataFrame, column: str, findings: _Findings) -> pd.Series:
-    """K3.1: leading and trailing spaces are removed from a formatted column."""
+    """Remove leading and trailing spaces from a formatted column; logged as whitespace_trimmed."""
     values = frame[column]
     stripped = values.str.strip()
-    findings.add("K3.1", FIX, column, values[values != stripped],
+    findings.add("whitespace_trimmed", FIX, column, values[values != stripped],
                  "leading or trailing spaces removed")
     return stripped
 
 
 def _read(path: Path, expected: tuple[str, ...]) -> pd.DataFrame:
-    """K2.1-K2.3. The frame is built line by line, so row index + FIRST_LINE is always
-    the source line number: no parser may join, split or skip lines."""
+    """Encoding, header and CSV structure checks. The frame is built line by line, so row
+    index + FIRST_LINE is always the source line number: no parser may join, split or skip
+    lines."""
     try:
         text = path.read_bytes().decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise FileRejected("K2.1", f"not UTF-8 at byte {exc.start}") from exc
+        raise FileRejected(
+            "file_not_utf8", f"file is not UTF-8: invalid byte at position {exc.start}"
+        ) from exc
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()  # the newline that ends the last line
     header = tuple(_fields(lines[0])) if lines else ()
     if header != expected:
-        raise FileRejected("K2.2", f"header {list(header)} is not {list(expected)}")
+        raise FileRejected(
+            "unexpected_header",
+            f"header {list(header)} does not match the expected {list(expected)}",
+        )
     records = []
     for line_number, line in enumerate(lines[1:], start=FIRST_LINE):
         # An odd number of quotes means a quoted line break (a quote inside a value is doubled).
         if line.count('"') % 2:
-            raise FileRejected("K2.3", f"line {line_number}: open quote (multi-line record?)")
+            raise FileRejected(
+                "malformed_csv_line",
+                f"line {line_number}: unclosed quote, a record may span several lines",
+            )
         fields = _fields(line)
         if len(fields) != len(header):
             raise FileRejected(
-                "K2.3", f"line {line_number}: {len(fields)} fields, header has {len(header)}"
+                "malformed_csv_line",
+                f"line {line_number}: {len(fields)} fields, header has {len(header)}",
             )
         records.append(fields)
     if not records:
-        raise FileRejected("K2.4", "the file has a header but no records")
+        raise FileRejected("no_records", "the file has a header but no records")
     return pd.DataFrame(records, columns=list(header), dtype=str)
 
 
@@ -384,8 +402,8 @@ def _fields(line: str) -> list[str]:
 
 
 def _borough(lsoa_name: str) -> str | None:
-    """Borough from the LSOA name. NULL when there is no name, it does not match (K3.10)
-    or its area is unknown (K3.21): Outside London only for an area known to be outside."""
+    """Borough from the LSOA name. NULL when there is no name, it does not match (invalid_lsoa_name)
+    or its area is unknown (unknown_area): Outside London only for an area known to be outside."""
     match = LSOA_NAME_PATTERN.fullmatch(lsoa_name)
     if not match:
         return None
@@ -396,7 +414,7 @@ def _borough(lsoa_name: str) -> str | None:
 
 
 def _month_check(period: date) -> Callable[[str], str | None]:
-    """K3.7, after trimming (K3.1): the month is missing, invalid or not the file period."""
+    """Month check (invalid_month), after trimming: missing, not YYYY-MM or not the file period."""
     expected = period.strftime("%Y-%m")
 
     def problem(value: str) -> str | None:
@@ -413,7 +431,8 @@ def _month_check(period: date) -> Callable[[str], str | None]:
 
 
 def _date_check(period: date) -> Callable[[str], str | None]:
-    """K3.18, after trimming (K3.1): the date is missing, not ISO or of another month."""
+    """Date check (invalid_search_date), after trimming: missing, not an ISO timestamp or of
+    another month."""
     expected = period.strftime("%Y-%m")
 
     def problem(value: str) -> str | None:
@@ -434,7 +453,7 @@ def _date_check(period: date) -> Callable[[str], str | None]:
 
 
 def _or_none(value: str) -> str | None:
-    """Not registered is unknown (NULL), not an empty string (N5.5)."""
+    """Represent a missing value as SQL NULL."""
     return value or None
 
 

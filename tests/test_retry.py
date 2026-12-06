@@ -1,4 +1,4 @@
-"""Retry of transient failures (N3.5): only a lost or refused database connection is
+"""Retry of transient failures: only a lost or refused database connection is
 retried; data errors are not, they are FAILED imports that the next monthly run tries again."""
 
 import psycopg

@@ -1,11 +1,7 @@
-"""One writer at a time (N3.4, condition 3): run-monthly and the manual import share a
-PostgreSQL advisory lock.
+"""Serialize manual and scheduled imports with a PostgreSQL advisory lock.
 
-The lock belongs to a session, and every write of a run goes through that same session
-(user decision on C35-C36). The lock is released when the process ends or the connection
-breaks, and a broken connection cannot write any more: a new run can never start while an
-old one still writes. Advisory locks are per database, so test databases do not block
-each other.
+The session holding the lock also performs the writes. If that connection drops,
+the lock is released and the old import can no longer write.
 """
 
 import logging
@@ -21,7 +17,7 @@ log = logging.getLogger(__name__)
 
 LOCK_KEY = 2026_12_06  # any constant shared by every writer of this database
 
-INTERRUPTED = "interrupted: still STARTED when a later run began"
+INTERRUPTED = "interrupted: the process stopped before it finished"
 
 
 class AlreadyRunning(Exception):
@@ -34,7 +30,7 @@ def exclusive(settings: Settings) -> Iterator[psycopg.Connection]:
     Raises AlreadyRunning at once if the lock is taken (no waiting).
 
     With the lock taken no other run is active, so rows still STARTED belong to a run that
-    died (D4-A): they are closed as FAILED before the block starts (5c)."""
+    died. They are marked FAILED before the new import starts."""
     with db.connect(settings, autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0]:
             raise AlreadyRunning("another run-monthly or import is running on this database")

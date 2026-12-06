@@ -155,7 +155,7 @@ Igal lähteveerul on kirjas:
 | 7 | `Location` | ei: andmeletid ja seosed ei kasuta (L11) | | | | | |
 | 8 | `LSOA code` | jah: LSOA tase | `text` | ei | `[EW]01` + 6 numbrit (V9) | NULL, teadmata asukoht (V7) | NULL, teadmata asukoht |
 | 9 | `LSOA name` | jah: LSOA nimi, linnaosa allikas | `text` | ei | `<piirkond> <3 numbrit><täht>` (P8) | NULL | Laaditakse muutmata, linnaosa on teadmata |
-| + | linnaosa (tuletatud impordil Pythonis) | jah: andmelett 1 | `text` | ei | üks 33 linnaosast või „Outside London” (P8). „Outside London” ainult siis, kui piirkond on teadaolev mitte-Londoni piirkond (279 piirkonda, `areas.py`) | NULL, kui LSOA nimi puudub | NULL, kui nimest ei saa piirkonda (K3.10) või piirkond on tundmatu (K3.21, näiteks kirjaviga). LSOA nimi laaditakse muutmata, nii et kirjaviga on uuritav |
+| + | linnaosa (tuletatud impordil Pythonis) | jah: andmelett 1 | `text` | ei | üks 33 linnaosast või „Outside London” (P8). „Outside London” ainult siis, kui piirkond on teadaolev mitte-Londoni piirkond (279 piirkonda, `areas.py`) | NULL, kui LSOA nimi puudub | NULL, kui nimest ei saa piirkonda (`invalid_lsoa_name`) või piirkond on tundmatu (`unknown_area`, näiteks kirjaviga). LSOA nimi laaditakse muutmata, nii et kirjaviga on uuritav |
 | 10 | `Crime type` | jah: andmeletid 1–2 | `text` | ei | väärtus vastavustabelist (N5) | Laaditakse, liik teadmata (NULL) | Tundmatu väärtus laaditakse muutmata, kategooria on teadmata (N5) |
 | 11 | `Last outcome category` | ei: andmeletid ei kasuta (V10) | | | | | |
 | 12 | `Context` | ei: 100% tühi (V5) | | | | | |
@@ -207,17 +207,17 @@ Tulemuse puudumine käib siin teisiti kui menetlustulemuste failis. Andmelett 5 
 
 ## 3. Kvaliteedikataloog
 
-### Kontrollpunktid
+### Kontrollirühmad
 
-| Punkt | Tasand | Mida kontrollib | Kui kontroll ebaõnnestub |
+| Rühm | Tasand | Mida kontrollib | Kui kontroll ebaõnnestub |
 |---|---|---|---|
-| K1 | fail, enne lugemist | Fail on olemas ja pole tühi. Sama sisuga faili (SHA-256) pole varem imporditud. Periood on failinimest tuvastatav | Faili ei impordita |
-| K2 | fail, struktuur | Kodeering, päis vastab oodatud veergudele, CSV on parsitav (L1, L2, S1) | Faili import katkeb |
-| K3 | kirje, Pythonis | Väljade lepingu reeglid, ASB tuvastus, kuu = faili periood | Kirje kohta tehakse otsus lepingu järgi |
-| K4 | fail, koondotsus | Loetud = laaditud + tagasi lükatud + ASB + eemaldatud koopiad. Tagasilükatute osakaal jääb alla läve | Kogu fail lükatakse tagasi, andmeid ei muudeta |
-| K5 | seos, SQL pärast laadimist | Seoseta tulemused (P4) ja negatiivsed ajavahed (P11), kumbki **eraldi loendurina** | Ei blokeeri, ainult loendatakse |
+| Faili tuvastus | fail, enne lugemist | Fail on olemas ja pole tühi. Sama sisuga faili (SHA-256) pole varem imporditud. Periood on failinimest tuvastatav | Faili ei impordita |
+| Faili struktuur | fail, struktuur | Kodeering, päis vastab oodatud veergudele, CSV on parsitav (L1, L2, S1) | Faili import katkeb |
+| Kirjed | kirje, Pythonis | Väljade lepingu reeglid, ASB tuvastus, kuu = faili periood | Kirje kohta tehakse otsus lepingu järgi |
+| Ridade arvestus | fail, koondotsus | Loetud = laaditud + tagasi lükatud + ASB + eemaldatud koopiad. Tagasilükatute osakaal jääb alla läve | Kogu fail lükatakse tagasi, andmeid ei muudeta |
+| Seosed | seos, SQL pärast laadimist | Seoseta tulemused (P4) ja negatiivsed ajavahed (P11), kumbki **eraldi loendurina** | Ei blokeeri, ainult loendatakse |
 
-Täpsete koopiate tuvastamine (P2) vajab kogu faili, seega toimub see K3 ja K4 vahel.
+Täpsete koopiate tuvastamine (P2) vajab kogu faili, seega toimub see kirjekontrollide ja ridade arvestuse vahel.
 
 ### Tasemed
 
@@ -227,59 +227,61 @@ Täpsete koopiate tuvastamine (P2) vajab kogu faili, seega toimub see K3 ja K4 v
 | WARN | Kirje laaditakse muutmata, aga midagi on ootamatut | Tundmatu `Crime type`, vigane `Crime ID`, seoseta tulemus |
 | FIX | Väärtus asendatakse NULL-iga, kirje laaditakse | Vigane `LSOA code` → NULL |
 | REJECT | Kirjet ei laadita | Puuduv `Month`, kuu ≠ faili periood |
-| FATAL | Faili import ebaõnnestub | Vale päis, K4 lävi ületatud |
+| FATAL | Faili import ebaõnnestub | Vale päis, tagasilükkamise lävi ületatud |
 
 ### Kontrollid
 
-#### Failitasand (K1, K2) ja koondotsus (K4)
+Kontrolli nimi on sama koodis, kvaliteedilogi veerus `check_id` ja aruande kvaliteedijaotises.
 
-| ID | Kontroll | Tase | Viide |
+#### Failitasand (faili tuvastus ja struktuur) ja ridade arvestus
+
+| Nimi | Kontroll | Tase | Viide |
 |---|---|---|---|
-| K1.1 | Fail on olemas ja selle suurus on > 0 | FATAL | N3 |
-| K1.2 | Sama sisuga fail (SHA-256) on **selle failitüübi ja perioodi kohta juba aktiivselt laaditud**. Faili ei impordita uuesti, staatus on `SKIPPED` | INFO | N3 |
-| K1.3 | Failitüüp ja periood on failinimest tuvastatavad | FATAL | N3 |
-| K2.1 | Kodeering on UTF-8 | FATAL | L1 |
-| K2.2 | Päis vastab oodatud veergudele (nimed ja järjekord) | FATAL | L3, N5 |
-| K2.3 | Igal kirjel on sama arv välju kui päises ja CSV on parsitav | FATAL | S1, S2 |
-| K2.4 | Failis on vähemalt üks kirje. Ainult päisega fail võib tähendada puudulikku väljavõtet ega tohi olemasolevat perioodi tühjaks teha. Kui allikas kinnitab, et tühi periood on lubatud, vaadatakse reegel üle | FATAL | N3 |
-| K4.1 | Loetud = ASB + tagasi lükatud + eemaldatud koopiad + laaditud. Iga lähterida läheb täpselt ühte arvestusrühma, valik käib selles järjekorras. `Crime type` = ASB tähendab alati rühma ASB, ka siis, kui real on ootamatult `Crime ID` (vastuolu läheb eraldi hoiatuste loendurisse, K3.5). Tagasi lükatud rida loetakse üks kord ka mitme vea korral. Säilitatud koopiad (outcomes, läbiotsimised) on rühmas „laaditud”. Probleemide loendurid on arvestusrühmast eraldi ja käivad kontrolli kaupa | FATAL (programmiviga) | – |
-| K4.2 | Tagasi lükatud / (loetud − ASB) on üle **1%** | FATAL | [K4 lävi](#k4-lävi) |
+| `file_missing_or_empty` | Fail on olemas ja selle suurus on > 0 | FATAL | N3 |
+| `same_content_already_loaded` | Sama sisuga fail (SHA-256) on **selle failitüübi ja perioodi kohta juba aktiivselt laaditud**. Faili ei impordita uuesti, staatus on `SKIPPED` | INFO | N3 |
+| `unrecognized_file_name` | Failitüüp ja periood on failinimest tuvastatavad | FATAL | N3 |
+| `file_not_utf8` | Kodeering on UTF-8 | FATAL | L1 |
+| `unexpected_header` | Päis vastab oodatud veergudele (nimed ja järjekord) | FATAL | L3, N5 |
+| `malformed_csv_line` | Igal kirjel on sama arv välju kui päises ja CSV on parsitav | FATAL | S1, S2 |
+| `no_records` | Failis on vähemalt üks kirje. Ainult päisega fail võib tähendada puudulikku väljavõtet ega tohi olemasolevat perioodi tühjaks teha. Kui allikas kinnitab, et tühi periood on lubatud, vaadatakse reegel üle | FATAL | N3 |
+| `row_balance` | Loetud = ASB + tagasi lükatud + eemaldatud koopiad + laaditud. Iga lähterida läheb täpselt ühte arvestusrühma, valik käib selles järjekorras. `Crime type` = ASB tähendab alati rühma ASB, ka siis, kui real on ootamatult `Crime ID` (vastuolu läheb eraldi hoiatuste loendurisse, `asb_row_with_crime_id`). Tagasi lükatud rida loetakse üks kord ka mitme vea korral. Säilitatud koopiad (outcomes, läbiotsimised) on rühmas „laaditud”. Probleemide loendurid on arvestusrühmast eraldi ja käivad kontrolli kaupa | FATAL (programmiviga) | – |
+| `too_many_rejected_rows` | Tagasi lükatud / (loetud − ASB) on üle **1%** | FATAL | [Tagasilükkamise lävi](#tagasilükkamise-lävi) |
 
-#### Kirjetasand (K3)
+#### Kirjetasand
 
-| ID | Fail | Kontroll | Tase | Viide |
+| Nimi | Fail | Kontroll | Tase | Viide |
 |---|---|---|---|---|
-| K3.1 | kõik | Algus- ja lõputühikud eemaldatakse **ainult vorminguga väljadel**: `Month` (street ja outcomes), `LSOA code` ja kontrollitav `Date`. Võrdlus identsete lähteridadega tehakse enne seda. `Crime ID` jääb mõlemas failis muutmata. Nimed ja kategooriaväärtused jäävad samaks (tühikuga väärtus jõuab K3.6 või K3.13 kontrolli) | FIX | V12 |
-| K3.3 | street | ASB-rida ei laadita | INFO | P1 |
-| K3.4 | street | Mitte-ASB rida ilma `Crime ID`-ta laaditakse, ID on NULL | WARN | väljade leping |
-| K3.5 | street | ASB-real on `Crime ID`. Rida ei laadita (nagu ASB) | WARN | P1 |
-| K3.6 | street, outcomes | `Crime ID` ei ole 64 hex-märki. Laaditakse muutmata | WARN | P1 |
-| K3.7 | street, outcomes | `Month` puudub, on vigane või ≠ faili periood | REJECT | L5, V4 |
-| K3.8 | street | `Reported by` puudub → NULL | WARN | V6 |
-| K3.9 | street | `LSOA code` on vigane → NULL | FIX | V9 |
-| K3.10 | street | `LSOA name` ei vasta mustrile → linnaosa NULL | WARN | P8 |
-| K3.11 | street | Asukohaveerud (koordinaadid, LSOA kood, nimi) on osaliselt täidetud. Laaditakse nii, nagu on | WARN | V7 |
-| K3.12 | street | `Crime type` puudub → NULL | WARN | N5 |
-| K3.13 | kõik | **Mittetühi** kategooria väärtus (`Crime type`, `Outcome type`, `Outcome`) puudub vastavustabelist. Laaditakse muutmata, kategooria on teadmata. Tühja väärtust käsitlevad K3.12, K3.16 ja K3.20 | WARN | N5 |
-| K3.14 | street | Täpne koopia eemaldatakse | INFO | P2 |
-| K3.15 | outcomes | `Crime ID` puudub | REJECT | outcomes-leping |
-| K3.16 | outcomes | `Outcome type` puudub | REJECT | väljade leping |
-| K3.17 | outcomes, läbiotsimised | Täpne koopia säilitatakse ja loendatakse | INFO | P3, P5 |
-| K3.18 | läbiotsimised | `Date` puudub, ei ole ISO ajatempel, sellel puudub kellaaeg (ainult kuupäev ei ole ajatempel) või selle kuu ≠ faili periood. Kuu on ajatemplis kirjas olev kuu, ajavööndit ei teisendata | REJECT | S1 |
-| K3.19 | läbiotsimised | `Object of search` puudub → teadmata grupp | INFO (oodatud) | N5, V11 |
-| K3.20 | läbiotsimised | `Outcome` puudub → teadmata grupp | WARN | N5 |
-| K3.21 | street | `LSOA name` vastab mustrile, aga piirkond ei ole ei Londoni linnaosa ega teadaolev mitte-Londoni piirkond → linnaosa NULL, nimi laaditakse muutmata | WARN | P8 |
+| `whitespace_trimmed` | kõik | Algus- ja lõputühikud eemaldatakse **ainult vorminguga väljadel**: `Month` (street ja outcomes), `LSOA code` ja kontrollitav `Date`. Võrdlus identsete lähteridadega tehakse enne seda. `Crime ID` jääb mõlemas failis muutmata. Nimed ja kategooriaväärtused jäävad samaks (tühikuga väärtus jõuab `invalid_crime_id` või `unknown_category` kontrolli) | FIX | V12 |
+| `asb_not_loaded` | street | ASB-rida ei laadita | INFO | P1 |
+| `missing_crime_id` | street | Mitte-ASB rida ilma `Crime ID`-ta laaditakse, ID on NULL | WARN | väljade leping |
+| `asb_row_with_crime_id` | street | ASB-real on `Crime ID`. Rida ei laadita (nagu ASB) | WARN | P1 |
+| `invalid_crime_id` | street, outcomes | `Crime ID` ei ole 64 hex-märki. Laaditakse muutmata | WARN | P1 |
+| `invalid_month` | street, outcomes | `Month` puudub, on vigane või ≠ faili periood | REJECT | L5, V4 |
+| `missing_police_force` | street | `Reported by` puudub → NULL | WARN | V6 |
+| `invalid_lsoa_code` | street | `LSOA code` on vigane → NULL | FIX | V9 |
+| `invalid_lsoa_name` | street | `LSOA name` ei vasta mustrile → linnaosa NULL | WARN | P8 |
+| `partial_location` | street | Asukohaveerud (koordinaadid, LSOA kood, nimi) on osaliselt täidetud. Laaditakse nii, nagu on | WARN | V7 |
+| `missing_crime_type` | street | `Crime type` puudub → NULL | WARN | N5 |
+| `unknown_category` | kõik | **Mittetühi** kategooria väärtus (`Crime type`, `Outcome type`, `Outcome`) puudub vastavustabelist. Laaditakse muutmata, kategooria on teadmata. Tühja väärtust käsitlevad `missing_crime_type`, `missing_outcome_type` ja `missing_search_outcome` | WARN | N5 |
+| `exact_copy_removed` | street | Täpne koopia eemaldatakse | INFO | P2 |
+| `outcome_without_crime_id` | outcomes | `Crime ID` puudub | REJECT | outcomes-leping |
+| `missing_outcome_type` | outcomes | `Outcome type` puudub | REJECT | väljade leping |
+| `exact_copy_kept` | outcomes, läbiotsimised | Täpne koopia säilitatakse ja loendatakse | INFO | P3, P5 |
+| `invalid_search_date` | läbiotsimised | `Date` puudub, ei ole ISO ajatempel, sellel puudub kellaaeg (ainult kuupäev ei ole ajatempel) või selle kuu ≠ faili periood. Kuu on ajatemplis kirjas olev kuu, ajavööndit ei teisendata | REJECT | S1 |
+| `missing_search_purpose` | läbiotsimised | `Object of search` puudub → teadmata grupp | INFO (oodatud) | N5, V11 |
+| `missing_search_outcome` | läbiotsimised | `Outcome` puudub → teadmata grupp | WARN | N5 |
+| `unknown_area` | street | `LSOA name` vastab mustrile, aga piirkond ei ole ei Londoni linnaosa ega teadaolev mitte-Londoni piirkond → linnaosa NULL, nimi laaditakse muutmata | WARN | P8 |
 
-K3.2 (tekstiline tühja väärtuse tähis → NULL) jäeti välja: ühtegi tähist ei tõlgendata vaikimisi. Selline väärtus jõuab K3.7, K3.13 või K3.18 kontrolli juurde. Kontroll `Reported by` = `Falls within` (V6) jäeti välja, sest see ei muuda laadimisotsust.
+Tekstilise tühja väärtuse tähise kontroll (nt `NA` → NULL) jäeti välja: ühtegi tähist ei tõlgendata vaikimisi. Selline väärtus jõuab `invalid_month`, `unknown_category` või `invalid_search_date` kontrolli juurde. Kontroll `Reported by` = `Falls within` (V6) jäeti välja, sest see ei muuda laadimisotsust.
 
-#### Seosed (K5)
+#### Seosed
 
-| ID | Kontroll | Tase | Viide |
+| Nimi | Kontroll | Tase | Viide |
 |---|---|---|---|
-| K5.1 | Seoseta tulemus: kuritegu ei leidu. Põhiloendur on eristuvad `Crime ID`-d. Kõrval näidatakse seoseta tulemuse ridade arvu, et võrrelda P4-ga (33 556 rida, 24 032 ID-d) | WARN, eraldi loendur | P4 |
-| K5.2 | Negatiivne ajavahe. Loendatakse `Crime ID` kaupa pärast esimese menetlustulemuse (varaseim teadaoleva liigiga tulemus) valimist, sama loogikaga nagu andmelett 4 | WARN, eraldi loendur | P11 |
+| `unlinked_outcome` | Seoseta tulemus: kuritegu ei leidu. Põhiloendur on eristuvad `Crime ID`-d. Kõrval näidatakse seoseta tulemuse ridade arvu, et võrrelda P4-ga (33 556 rida, 24 032 ID-d) | WARN, eraldi loendur | P4 |
+| `negative_time_to_first_outcome` | Negatiivne ajavahe. Loendatakse `Crime ID` kaupa pärast esimese menetlustulemuse (varaseim teadaoleva liigiga tulemus) valimist, sama loogikaga nagu andmelett 4 | WARN, eraldi loendur | P11 |
 
-### K4 lävi
+### Tagasilükkamise lävi
 
 Fail ebaõnnestub, kui tagasi lükatud ridu on üle **1%** loetud ridadest, millest on maha arvatud ASB. Lävi on kõigil failitüüpidel sama. Profileerimise järgi oleks praegustes andmetes tagasi lükatud 0 rida, nii et 1% on selge kõrvalekalle. Üksikud vigased read importi siiski ei peata. ASB-ridu nimetajas ei ole, sest neid ei laadita kunagi.
 
@@ -296,13 +298,13 @@ Kõik loendurid on faili ja kontrolli kaupa. Need on igakuise impordi aruande si
 
 ## 4. Vastavustabelid
 
-Vastavustabelid on andmebaasis. Igas tabelis on lähteväärtus primaarvõti, nii et igal väärtusel on täpselt üks vaste. Import loeb teadaolevad väärtused andmebaasist (K3.13). Vaated seovad kategooria `LEFT JOIN`-iga, sest tundmatu väärtus on andmetes olemas, aga vastavustabelis mitte. `init-db` lisab puuduvad algväärtused (`ON CONFLICT DO NOTHING`). Hiljem andmebaasis muudetud vasted jäävad korduskäivitusel alles.
+Vastavustabelid on andmebaasis. Igas tabelis on lähteväärtus primaarvõti, nii et igal väärtusel on täpselt üks vaste. Import loeb teadaolevad väärtused andmebaasist (`unknown_category`). Vaated seovad kategooria `LEFT JOIN`-iga, sest tundmatu väärtus on andmetes olemas, aga vastavustabelis mitte. `init-db` lisab puuduvad algväärtused (`ON CONFLICT DO NOTHING`). Hiljem andmebaasis muudetud vasted jäävad korduskäivitusel alles.
 
 | Tabel | Lähteväärtus (PK) | Kategooria | Kasutus |
 |---|---|---|---|
 | kuriteoliigid | `Crime type` | teadaolev liik (13) | Andmeletid 1–2. Tundmatu liik on teadmata |
 | tulemuse liigid | `Outcome type` | `charged` (14 väärtust, vt „Süüdistuse kategooria”) või `other` (9) | **Andmelett 3:** süüdistus on olemas, kui kuriteol on vähemalt üks `charged`-tulemus. Seda näitab nii otsene süüdistuse rida kui ka kohtutulemus, näiteks õigeksmõistmine. **Andmelett 4:** esimene tulemus on varaseim **teadaoleva liigiga** tulemus. Loevad nii `charged`- kui ka `other`-tulemused |
-| läbiotsimise tulemused | `Outcome` | `arrest` (`Suspect arrested`), `other` (6) või `unknown` (`Article found - Detailed outcome unavailable`) | **Andmelett 5.** `Article found - Detailed outcome unavailable` on teadaolev väärtus, mis ütleb, et vahistamise kohta infot pole, seega läheb see rühma „teadmata”. Puuduv tulemus läheb samuti rühma „teadmata” (K3.20) |
+| läbiotsimise tulemused | `Outcome` | `arrest` (`Suspect arrested`), `other` (6) või `unknown` (`Article found - Detailed outcome unavailable`) | **Andmelett 5.** `Article found - Detailed outcome unavailable` on teadaolev väärtus, mis ütleb, et vahistamise kohta infot pole, seega läheb see rühma „teadmata”. Puuduv tulemus läheb samuti rühma „teadmata” (`missing_search_outcome`) |
 
 ## 5. Kooskõla: piirangud ja kontrollid
 
@@ -312,15 +314,15 @@ Iga andmebaasi piirang on viimane turvavõrk. Kui väärtus tuleb lähteandmetes
 
 | Tabel | Piirang | Kataloogi kontroll |
 |---|---|---|
-| `crime` | `month NOT NULL`, `CHECK` (kuu 1. päev) | K3.7: puuduv või vigane `Month` → REJECT. `YYYY-MM` teisendatakse kuu 1. päevaks |
-| `crime` | FK (`import_run_id`, `month`) → `import_run` (`id`, `period`) | K3.7: `Month` ≠ faili periood → REJECT |
-| `outcome` | `month NOT NULL`, `CHECK`, FK (`import_run_id`, `month`) | K3.7 |
-| `outcome` | `crime_id NOT NULL` | K3.15: puuduv `Crime ID` → REJECT |
-| `outcome` | `outcome_type NOT NULL` | K3.16: puuduv `Outcome type` → REJECT |
-| `stop_search` | `period NOT NULL`, `CHECK`, FK (`import_run_id`, `period`) | `period` tuleb impordist (K1.3). K3.18: `Date` kuu ≠ faili periood → REJECT |
-| `import_run` | `file_type` ja `period` `CHECK` | K1.3: failitüüp ja periood on failinimest tuvastatavad, muidu FATAL |
-| `import_run` | `SUCCESS` ja `SKIPPED` nõuavad failitüüpi, perioodi ja SHA-256 | K1.1–K1.3 peavad olema läbitud |
-| `import_run` | `SUCCESS` nõuab kõiki viit loendurit ja tasakaalu | K4.1. Rühm, mida failis ei esine, kirjutatakse 0-na |
+| `crime` | `month NOT NULL`, `CHECK` (kuu 1. päev) | `invalid_month`: puuduv või vigane `Month` → REJECT. `YYYY-MM` teisendatakse kuu 1. päevaks |
+| `crime` | FK (`import_run_id`, `month`) → `import_run` (`id`, `period`) | `invalid_month`: `Month` ≠ faili periood → REJECT |
+| `outcome` | `month NOT NULL`, `CHECK`, FK (`import_run_id`, `month`) | `invalid_month` |
+| `outcome` | `crime_id NOT NULL` | `outcome_without_crime_id`: puuduv `Crime ID` → REJECT |
+| `outcome` | `outcome_type NOT NULL` | `missing_outcome_type`: puuduv `Outcome type` → REJECT |
+| `stop_search` | `period NOT NULL`, `CHECK`, FK (`import_run_id`, `period`) | `period` tuleb impordist (`unrecognized_file_name`). `invalid_search_date`: `Date` kuu ≠ faili periood → REJECT |
+| `import_run` | `file_type` ja `period` `CHECK` | `unrecognized_file_name`: failitüüp ja periood on failinimest tuvastatavad, muidu FATAL |
+| `import_run` | `SUCCESS` ja `SKIPPED` nõuavad failitüüpi, perioodi ja SHA-256 | Faili tuvastuse kontrollid peavad olema läbitud |
+| `import_run` | `SUCCESS` nõuab kõiki viit loendurit ja tasakaalu | `row_balance`. Rühm, mida failis ei esine, kirjutatakse 0-na |
 
 Laaditavatel veergudel, mille puudumine on lepingu järgi lubatud (`crime.crime_id`, `police_force`, `lsoa_code`, `lsoa_name`, `borough`, `crime_type`, `stop_search.object_of_search`, `outcome`), piiranguid ei ole. Nende kontrollid on WARN või FIX.
 

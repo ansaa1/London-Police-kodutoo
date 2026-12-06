@@ -23,7 +23,6 @@ class Settings:
     db_password: str
     data_dir: Path
     sql_dir: Path
-    log_level: str
     # run-monthly by the scheduler: day of month (1-28) and time, UTC
     schedule_day: int = 1
     schedule_time: time = time(3, 0)
@@ -41,12 +40,8 @@ class Settings:
         )
 
     @property
-    def raw_dir(self) -> Path:
-        return self.data_dir / "raw"
-
-    @property
     def incoming_dir(self) -> Path:
-        """Monthly files waiting for run-monthly (decision D1-A)."""
+        """Monthly files waiting for run-monthly."""
         return self.data_dir / "incoming"
 
 
@@ -68,7 +63,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         db_password=env["POSTGRES_PASSWORD"],
         data_dir=Path(env.get("DATA_DIR", "data")),
         sql_dir=Path(env.get("SQL_DIR", "sql")),
-        log_level=env.get("LOG_LEVEL", "INFO").upper(),
         schedule_day=_schedule_day(env.get("SCHEDULE_DAY", "1")),
         schedule_time=_schedule_time(env.get("SCHEDULE_TIME", "03:00")),
     )

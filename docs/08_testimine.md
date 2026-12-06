@@ -17,18 +17,18 @@ Kõigepealt on lühike nõuete kaart: kus iga nõue on täidetud. Seejärel kaet
 
 ## Kaetuse kaart
 
-**Testikomplekt 2026-12-06:** 105 testi, kõik rohelised: 45 ühiktesti (`pytest`) ja 60 integratsioonitesti (`pytest -m integration`, vajab `docker compose up -d db`). Kogu komplekt jookseb ~10 s. Integratsioonitestid loovad iga testi jaoks tühja andmebaasi ja kustutavad selle pärast.
+**Testikomplekt 2026-12-06:** 104 testi, kõik rohelised: 45 ühiktesti (`pytest`) ja 59 integratsioonitesti (`pytest -m integration`, vajab `docker compose up -d db`). Kogu komplekt jookseb ~10 s. Integratsioonitestid loovad iga testi jaoks tühja andmebaasi ja kustutavad selle pärast.
 
 **Kohe roheliseks läinud testid** kontrolliti ajutise koodirikkega: kood muudeti, test pidi punaseks minema, kood taastati ja taastamist kontrolliti `cmp`-ga. Seda põhimõtet on kasutatud etappides 4–8. Kui samas repos töötab paralleelselt teine sessioon, tehakse rike ajutises koopias, et teine sessioon ei kasutaks vahepeal muudetud koodi.
 
 | Nõue ja tõend | Test või kontroll |
 |---|---|
 | **N1** DDL, võtmed, `init-db` korduvalt | `test_schema.py`: kaks `init-db`-d, skeem ja algandmed samad, hiljem muudetud vaste säilib; liitvälisvõti lükkab teise perioodi rea tagasi. `test_cli.py::test_init_db_is_repeatable` |
-| **N1** loetud = laaditud + põhjendatult tagasi lükatud (K4.1) | `test_schema.py::test_success_needs_all_counters_and_balance`, `test_import.py::test_broken_balance_rolls_back_the_whole_import`, `test_validate.py` (tasakaal igas failitüübis). Päris andmetel: aruande kooskõla 98/98 |
-| **N2** vigased failid, failitasand (K1, K2, K4) | K1.1 puuduv ja tühi fail (`test_import.py`), K1.3 vale nimi (`test_monthly.py`), K2.1 mitte-UTF-8, K2.2 vale päis, K2.3 vale väljade arv, tühi rida ja sulgemata jutumärk, K2.4 ainult päis, K4.2 üle 1% ja täpselt 1% (`test_validate.py`) |
-| **N2** vigased kirjed (K3) | Kõik 20 K3 kontrolli `test_validate.py`-s tmp-failidega: street (K3.1, K3.3–K3.14, K3.21), outcomes (K3.1, K3.6, **K3.7**, K3.13, K3.15–K3.17), läbiotsimised (K3.1, K3.13, K3.17–K3.20, kuupäev ilma kellaajata) |
+| **N1** loetud = laaditud + põhjendatult tagasi lükatud (`row_balance`) | `test_schema.py::test_success_needs_all_counters_and_balance`, `test_import.py::test_broken_balance_rolls_back_the_whole_import`, `test_validate.py` (tasakaal igas failitüübis). Päris andmetel: aruande kooskõla 98/98 |
+| **N2** vigased failid, failitasand | `file_missing_or_empty` puuduv ja tühi fail (`test_import.py`), `unrecognized_file_name` vale nimi (`test_monthly.py`), `file_not_utf8` mitte-UTF-8, `unexpected_header` vale päis, `malformed_csv_line` vale väljade arv, tühi rida ja sulgemata jutumärk, `no_records` ainult päis, `too_many_rejected_rows` üle 1% ja täpselt 1% (`test_validate.py`) |
+| **N2** vigased kirjed | Kõik 20 kirjekontrolli `test_validate.py`-s tmp-failidega: street (kõik 14 street-faili kontrolli), outcomes (`whitespace_trimmed`, `invalid_crime_id`, **`invalid_month`**, `unknown_category`, `outcome_without_crime_id`, `missing_outcome_type`, `exact_copy_kept`), läbiotsimised (`whitespace_trimmed`, `unknown_category`, `exact_copy_kept`, `invalid_search_date`, `missing_search_purpose`, `missing_search_outcome`, kuupäev ilma kellaajata) |
 | **N2** kvaliteedilogi andmebaasis | `test_import.py`: eduka impordi logi koos näidetega, ebaõnnestunud impordi logi, failikontrolli tõrge ainult FATAL-kontrolliga |
-| **N2** seosed (K5) | `test_marts.py`: K5.1 kaob, kui kuritegu saabub; K5.2 = andmeleti 4 vastuolulised |
+| **N2** seosed | `test_marts.py`: `unlinked_outcome` kaob, kui kuritegu saabub; `negative_time_to_first_outcome` = andmeleti 4 vastuolulised |
 | **N3** sama fail uuesti → vahele | `test_import.py::test_same_file_again_is_skipped`, `test_monthly.py::test_unchanged_folder_gives_no_new_data_and_imports_nothing` |
 | **N3** parandatud fail asendab kuu | `test_import.py::test_changed_file_for_the_same_month_replaces_the_period`, `test_outcomes_replace_only_the_outcomes_of_the_period`, `test_monthly.py::test_changed_file_of_a_loaded_month_is_imported_again` |
 | **N3** idempotentsus andmete sisule | **uus:** `test_import.py::test_earlier_content_delivered_again_replaces_the_newer_one` (A → B → A annab A read). Päris andmetel: teine `run-monthly` → `NO_NEW_DATA`, ridade arvud samad |
@@ -47,10 +47,10 @@ Kõigepealt on lühike nõuete kaart: kus iga nõue on täidetud. Seejärel kaet
 
 | Lünk | Miks see oli lünk | Test | Kontroll |
 |---|---|---|---|
-| L1: sisu idempotentsus A → B → A | K1.2 peab vahele jätma ainult **aktiivse** impordiga sama sisu. Ükski test ei kontrollinud, et varem nähtud, aga hiljem asendatud sisu imporditakse uuesti | `test_earlier_content_delivered_again_replaces_the_newer_one` | Kui K1.2 võrreldi vanima, mitte viimase eduka impordiga, läks punaseks ainult see test |
-| L2: outcomes-faili rida teisest kuust (K3.7) | K3.7 oli testitud ainult street-failil. Outcomes-faili kontrolli eemaldamisel ei läinud ükski test punaseks | `test_outcome_row_with_a_missing_wrong_or_other_month_is_rejected` | Kontrolli eemaldamisel läks punaseks ainult see test |
+| L1: sisu idempotentsus A → B → A | `same_content_already_loaded` peab vahele jätma ainult **aktiivse** impordiga sama sisu. Ükski test ei kontrollinud, et varem nähtud, aga hiljem asendatud sisu imporditakse uuesti | `test_earlier_content_delivered_again_replaces_the_newer_one` | Kui `same_content_already_loaded` võrreldi vanima, mitte viimase eduka impordiga, läks punaseks ainult see test |
+| L2: outcomes-faili rida teisest kuust (`invalid_month`) | `invalid_month` oli testitud ainult street-failil. Outcomes-faili kontrolli eemaldamisel ei läinud ükski test punaseks | `test_outcome_row_with_a_missing_wrong_or_other_month_is_rejected` | Kontrolli eemaldamisel läks punaseks ainult see test |
 
-Ei ole lünk: K2.2 päisekontroll on kõigi failitüüpide puhul sama (`validate.py`), erinevad ainult päisekonstandid. Korrektse faili laadimine tõendab iga failitüübi puhul, et õige päis võetakse vastu. Vale päise tagasilükkamist tõendab olemasolev K2.2 negatiivne test. Päris protsessi tapmise testi ei lisatud, sest sessiooni katkestamine `COPY` ajal, maha jäänud `STARTED` read ja lukk on testitud ning kaart konkreetset lünka ei näidanud.
+Ei ole lünk: `unexpected_header` päisekontroll on kõigi failitüüpide puhul sama (`validate.py`), erinevad ainult päisekonstandid. Korrektse faili laadimine tõendab iga failitüübi puhul, et õige päis võetakse vastu. Vale päise tagasilükkamist tõendab olemasolev `unexpected_header` negatiivne test. Päris protsessi tapmise testi ei lisatud, sest sessiooni katkestamine `COPY` ajal, maha jäänud `STARTED` read ja lukk on testitud ning kaart konkreetset lünka ei näidanud.
 
 ## Puhta keskkonna test README järgi
 

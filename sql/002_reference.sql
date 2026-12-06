@@ -1,8 +1,8 @@
--- Mapping tables (N5.9): source value -> category. The source value is the primary key,
+-- Mapping tables: source value -> category. The source value is the primary key,
 -- so every value has exactly one mapping. Seed rows are only added when missing
 -- (ON CONFLICT DO NOTHING): mappings changed later in the database survive a re-run.
--- Unknown values are still loaded into the data tables (K3.13), so there are no
--- foreign keys from the data tables to these tables; views use LEFT JOIN.
+-- Unknown values are still loaded into the data tables (logged as unknown_category), so there
+-- are no foreign keys from the data tables to these tables; views use LEFT JOIN.
 
 CREATE TABLE IF NOT EXISTS crime_type (
     crime_type text PRIMARY KEY

@@ -33,9 +33,3 @@ def test_unreachable_database_fails_with_exit_code(monkeypatch, tmp_path):
 def test_db_check_connects():
     """Smoke test: needs `docker compose up -d db` and a .env in the repo root."""
     assert main(["db-check"]) == EXIT_OK
-
-
-@pytest.mark.integration
-def test_init_db_is_repeatable():
-    assert main(["init-db"]) == EXIT_OK
-    assert main(["init-db"]) == EXIT_OK

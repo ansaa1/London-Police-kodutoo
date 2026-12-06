@@ -47,11 +47,11 @@ flowchart LR
     end
     SCH["Ajastaja<br/>Compose teenus scheduler"] -->|"kord kuus"| RUN
     MAN["Käsitsi<br/>docker compose run app"] --> RUN
-    INC --> RUN["run-monthly, Python<br/>K1 fail, K2 struktuur,<br/>K3 kirjed, K4 koondotsus"]
+    INC --> RUN["run-monthly, Python<br/>faili tuvastus, struktuur,<br/>kirjed, ridade arvestus"]
     subgraph DB["PostgreSQL 18"]
         T["Põhitabelid<br/>crime, outcome, stop_search<br/>ja vastavustabelid"]
         LOG["Meta- ja kvaliteedilogid<br/>monthly_run, import_run,<br/>quality_count, quality_example"]
-        V["Vaated<br/>andmeletid mart_1 kuni mart_5,<br/>K5 seosed, aruandevaated report_*"]
+        V["Vaated<br/>andmeletid mart_1 kuni mart_5,<br/>seosekontrollid, aruandevaated report_*"]
         T --> V
         LOG --> V
     end
@@ -147,7 +147,7 @@ Iga käsk käivitatakse kujul `docker compose run --rm app <käsk>`.
 | Käsk | Mida teeb |
 |---|---|
 | `db-check` | Kontrollib andmebaasiühendust |
-| `init-db` | Käivitab kausta `sql/` failid nimede järjekorras ühes tehingus |
+| `init-db` | Käivitab kausta `sql/` failid nimede järjekorras ühes tehingus. Seadistab tühja andmebaasi ja on sama skeemiga andmebaasis korduvalt käivitatav |
 | `run-monthly` | Impordib kaustast `incoming/` uued ja muutunud kuufailid. Tulemus on `SUCCESS`, `NO_NEW_DATA` või `FAILED` |
 | `import PATH…` | Impordib antud failid käsitsi |
 | `report --run ID` | Käivituse aruanne uuesti |
@@ -190,10 +190,10 @@ Kõik seaded tulevad failist `.env`. Repos on ainult [`.env.example`](.env.examp
 2. **Uued failid.** Vaatab läbi kausta `incoming/` nähtavad `.csv`-failid. Fail on uus, kui selle tüübi ja kuu aktiivse impordi SHA-256 on teine või aktiivset importi pole. Kui uusi faile pole, on tulemus `NO_NEW_DATA`.
 3. **Järjekord.** Kuude kaupa, kuu sees kuriteod → tulemused → läbiotsimised.
 4. **Iga fail eraldi:**
-   - K1: fail on olemas, tüüp ja kuu on nimest tuvastatavad.
-   - K2: UTF-8, õige päis, korrektne CSV.
-   - K3: kirjete reeglid.
-   - K4: loetud = laaditud + ASB + tagasi lükatud + eemaldatud koopiad, tagasi lükatud ≤ 1%.
+   - Faili tuvastus: fail on olemas, tüüp ja kuu on nimest tuvastatavad.
+   - Faili struktuur: UTF-8, õige päis, korrektne CSV.
+   - Kirjed: kirjete reeglid.
+   - Ridade arvestus: loetud = laaditud + ASB + tagasi lükatud + eemaldatud koopiad, tagasi lükatud ≤ 1%.
    - Seejärel asendatakse **ühes tehingus** selle kuu read ja kirjutatakse logid.
    - Tõrke korral tehakse tagasipööramine: eelmine seis jääb alles ja fail saab staatuse `FAILED` koos põhjusega.
 5. **Tulemus.** Ebaõnnestunud fail teisi ei peata ja järgmine käivitus proovib seda uuesti. Iga `FAILED` fail teeb käivituse `FAILED`-iks.
@@ -211,29 +211,29 @@ Korduskäivitus on ohutu (idempotentne):
 | Põhitabelid | `crime` (kuriteod ilma ASB-ta), `outcome` (menetlustulemused), `stop_search` (läbiotsimised) |
 | Vastavustabelid | `crime_type`, `outcome_type`, `search_outcome`: lähteväärtus → kategooria. Tundmatu väärtus on teadmata ja logitakse |
 | Meta- ja kvaliteedilogid | `monthly_run` (käivitused), `import_run` (failid, SHA-256, loendurid, staatus), `quality_count` ja `quality_example` (leiud kontrolli kaupa) |
-| Vaated | `mart_1…mart_5`, abivaade `crime_outcome_summary`, K5 vaated `quality_k5_*`, aruandevaated `report_*` |
+| Vaated | `mart_1…mart_5`, abivaade `crime_outcome_summary`, seosekontrollide vaated `quality_unlinked_outcome` ja `quality_negative_time_to_first_outcome`, aruandevaated `report_*` |
 
 Andmetabelitel on asendusvõtmed ja tulemustelt kuritegudele välisvõtit ei ole ([ADR-0002](docs/adr/0002-asendusvotmed.md)). DDL on kaustas [`sql/`](sql/).
 
 ## Andmekvaliteet
 
-Kontrollikataloog (K1–K5, tasemed INFO, WARN, FIX, REJECT, FATAL) on [andmelepingus](docs/03_andmeleping.md#3-kvaliteedikataloog). Leiud on kirjas [profileerimise dokumendis](docs/02_profileerimine.md) ja märkmikus [`notebooks/02_profiling.ipynb`](notebooks/02_profiling.ipynb). Olulisemad leiud kogu ajaloo impordist:
+Kontrollikataloog (kontrollide nimed, tasemed INFO, WARN, FIX, REJECT, FATAL) on [andmelepingus](docs/03_andmeleping.md#3-kvaliteedikataloog). Leiud on kirjas [profileerimise dokumendis](docs/02_profileerimine.md) ja märkmikus [`notebooks/02_profiling.ipynb`](notebooks/02_profiling.ipynb). Olulisemad leiud kogu ajaloo impordist:
 
 | Leid | Arv | Käsitlus |
 |---|---|---|
-| ASB-read (ilma `Crime ID`-ta, ei ole kuriteod) | 708 264 | Ei laadita, loendatakse (K3.3) |
-| Kuritegude failis identsed koopiad | 27 951 | Eemaldatakse, üks rida jääb (K3.14) |
-| Tulemuste failis identsed read | 154 644 | Säilitatakse kui eraldi sündmused, loendatakse (K3.17) |
-| Läbiotsimiste failis identsed read | 11 765 | Säilitatakse kui eri isikud, loendatakse (K3.17) |
-| Läbiotsimise eesmärk puudub | 86 467 | Eraldi grupp „teadmata” (K3.19) |
+| ASB-read (ilma `Crime ID`-ta, ei ole kuriteod) | 708 264 | Ei laadita, loendatakse (`asb_not_loaded`) |
+| Kuritegude failis identsed koopiad | 27 951 | Eemaldatakse, üks rida jääb (`exact_copy_removed`) |
+| Tulemuste failis identsed read | 154 644 | Säilitatakse kui eraldi sündmused, loendatakse (`exact_copy_kept`) |
+| Läbiotsimiste failis identsed read | 11 765 | Säilitatakse kui eri isikud, loendatakse (`exact_copy_kept`) |
+| Läbiotsimise eesmärk puudub | 86 467 | Eraldi grupp „teadmata” (`missing_search_purpose`) |
 | Kuriteo asukoht puudub | 34 678 | Asukoht NULL, kirje laaditakse |
-| Tulemused, mille kuritegu andmetes puudub (K5.1) | 24 032 ID-d, 33 556 rida | Laaditakse, loendatakse vaates |
-| Tulemus registreeritud enne kuriteo kuud (K5.2) | 832 kuritegu | Andmeleti 4 keskmisest väljas, eraldi arvuna |
-| Tagasi lükatud read | 0 | Üle 1% tagasi lükatud ridu muudab faili `FAILED`-iks (K4.2) |
+| Tulemused, mille kuritegu andmetes puudub (`unlinked_outcome`) | 24 032 ID-d, 33 556 rida | Laaditakse, loendatakse vaates |
+| Tulemus registreeritud enne kuriteo kuud (`negative_time_to_first_outcome`) | 832 kuritegu | Andmeleti 4 keskmisest väljas, eraldi arvuna |
+| Tagasi lükatud read | 0 | Üle 1% tagasi lükatud ridu muudab faili `FAILED`-iks (`too_many_rejected_rows`) |
 
 Laaditud: kuriteod 2 210 264, tulemused 1 947 050, läbiotsimised 302 623. Iga aktiivse impordi „laaditud” võrdub ridade arvuga tabelis (98/98).
 
-**Testid:** 105 testi, kõik rohelised (2026-12-06). Neist 45 on ühiktestid (`pytest`) ja 60 integratsioonitestid (`pytest -m integration`). Nõuete ja testide kaart on failis [`docs/08_testimine.md`](docs/08_testimine.md).
+**Testid:** 104 testi, kõik rohelised (2026-12-06). Neist 45 on ühiktestid (`pytest`) ja 59 integratsioonitestid (`pytest -m integration`). Nõuete ja testide kaart on failis [`docs/08_testimine.md`](docs/08_testimine.md).
 
 ## Impordiaruanne
 
@@ -254,7 +254,7 @@ docker compose run --rm app report --run 1           # käivituse aruanne uuesti
 - Kuu aruandes on iga impordikatse eraldi real: kas import on aktiivne ja kas see asendas varasema.
 - Kui käivitus katkeb ootamatu veaga, salvestatakse see `FAILED`-ina ja aruanne kirjutatakse ikkagi faili. Kui andmebaas ei olnud kättesaadav, koosta aruanne hiljem käsuga `report --run ID`.
 - Aruanne loeb ainult vaateid `report_import`, `report_run`, `report_quality` ja `report_quality_example` ([`sql/006_report.sql`](sql/006_report.sql)).
-- K5 seoste arve aruandes teadlikult ei ole. Need on eraldi vaadetes `quality_k5_1_unlinked_outcome` ja `quality_k5_2_negative_time_to_first_outcome`.
+- Seosekontrollide arve aruandes teadlikult ei ole. Need on eraldi vaadetes `quality_unlinked_outcome` ja `quality_negative_time_to_first_outcome`.
 
 ## Tehnilised valikud
 
@@ -267,9 +267,9 @@ docker compose run --rm app report --run 1           # käivituse aruanne uuesti
 | Tulemuste ja läbiotsimiste identsed read säilitatakse | Neil failidel pole rea ID-d. Identne tulemus võib olla eri sündmus (nt mitu kahtlustatavat), identne läbiotsimine eri isik samal ajal ja kohas. Eemaldamiseks pole alust, koopiad loendatakse | [03_andmeleping.md](docs/03_andmeleping.md#2-väljade-leping) |
 | ASB-ridu ei laadita | ASB ei ole kuritegu: ridadel pole `Crime ID`-d ega menetlustulemust. Need loendatakse aruandes | [03_andmeleping.md](docs/03_andmeleping.md#kuritegude-fail-london-streetcsv) |
 | Kuu andmed asendatakse ühes tehingus | Sama faili sisu (SHA-256) jääb vahele. Uus sisu kustutab ja laadib selle tüübi ja kuu read koos logidega ühes tehingus. Tõrke korral tehakse tagasipööramine, eelmine seis jääb ja `FAILED` kirjutatakse eraldi tehingus | [03_andmeleping.md](docs/03_andmeleping.md#tehingud) |
-| Fail lükatakse tagasi, kui üle 1% kirjetest on vigased | Üksik vigane kirje ei peata importi (kirje lükatakse tagasi koos põhjusega), aga süsteemne viga peatab | [03_andmeleping.md](docs/03_andmeleping.md#k4-lävi) |
+| Fail lükatakse tagasi, kui üle 1% kirjetest on vigased | Üksik vigane kirje ei peata importi (kirje lükatakse tagasi koos põhjusega), aga süsteemne viga peatab | [03_andmeleping.md](docs/03_andmeleping.md#tagasilükkamise-lävi) |
 | Kuufail loetakse korraga mällu | Koopiate otsing ja 1% lävi vajavad tervet faili. Kuufail on ~13–19 MB | – |
-| Tavalised vaated ja katvad indeksid, materialiseerimist pole | Vaated näitavad alati praegust seisu. Lihtsa `crime_id` indeksiga võtsid K5.2 ning andmeletid 3–4 23–29 s, katva indeksiga 3–4 s | [07_andmeletid.md](docs/07_andmeletid.md#jõudlus) |
+| Tavalised vaated ja katvad indeksid, materialiseerimist pole | Vaated näitavad alati praegust seisu. Lihtsa `crime_id` indeksiga võtsid vaade `quality_negative_time_to_first_outcome` ning andmeletid 3–4 23–29 s, katva indeksiga 3–4 s | [07_andmeletid.md](docs/07_andmeletid.md#jõudlus) |
 | Kategooriad vastavustabelitest | Formaati ei eeldata: tundmatu väärtus on teadmata ja logitakse (WARN) | [03_andmeleping.md](docs/03_andmeleping.md#4-vastavustabelid) |
 
 ## Piirangud ja edasiarendused
@@ -342,8 +342,8 @@ python3.14 -m venv .venv
 src/crime_pipeline/
   cli.py            käsud ja väljumiskoodid (õhuke adapter)
   config.py         seaded .env-ist
-  importer.py       ühe faili import: K1 → K2–K4 → üks tehing
-  validate.py       kvaliteedikontrollid K2–K4 (street, outcomes, stop-and-search)
+  importer.py       ühe faili import: tuvastus → kontrollid → üks tehing
+  validate.py       faili ja kirjete kvaliteedikontrollid (street, outcomes, stop-and-search)
   areas.py          LSOA nimest linnaosa
   store.py          andmete ja logide kirjutamine
   monthly.py        run-monthly: uued failid, järjekord, korduskatse, aruanne
@@ -356,7 +356,7 @@ sql/
   002_reference.sql vastavustabelid ja algväärtused
   003_facts.sql     põhitabelid ja indeksid
   004_quality.sql   kvaliteedilogi
-  005_marts.sql     andmeletid ja K5 vaated
+  005_marts.sql     andmeletid ja seosekontrollide vaated
   006_report.sql    aruandevaated
   checks/           andmelettide ristkontroll päris andmetel
 scripts/split_monthly.py   algfailid → kuufailid (kuutarne simulatsioon)

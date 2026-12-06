@@ -1,4 +1,4 @@
-# Etapp 7: andmeletid ja K5 vaated
+# Etapp 7: andmeletid ja seosekontrollide vaated
 
 Vaated on failis [`sql/005_marts.sql`](../sql/005_marts.sql). `init-db` loob need. Ingliskeelsed definitsioonid on vaadete ja veergude kommentaarides (`\d+ mart_1_crimes`). Mõisted on failis [03_andmeleping.md](03_andmeleping.md) jaotises 1. Andmelettide tõlgendused ja reeglid on allpool iga andmeleti juures.
 
@@ -13,9 +13,9 @@ Kõik vaated on tavalised vaated. Need näitavad päringu hetke seisu ja ükski 
 | `mart_3_charge_share` | 3. Süüdistuse osakaal identifikaatoriga kuritegudest | kuritegu (eristuv `Crime ID`) | kohort (kuriteo kuu) |
 | `mart_4_time_to_first_outcome` | 4. Aeg esimese menetlustulemuseni | kuritegu | kohort |
 | `mart_5_arrest_share` | 5. Vahistamise osakaal eesmärgi lõikes | läbiotsimine | läbiotsimise eesmärk (NULL = teadmata), kõik kuud kokku |
-| `crime_outcome_summary` | abivaade andmelettidele 3 ja 4 ning K5.2 | kuritegu | üks rida `Crime ID` kohta: kuriteo kuu, seisund, esimese tulemuse kuu, ajavahe kuudes |
-| `quality_k5_1_unlinked_outcome` | K5.1 seoseta tulemused (WARN) | tulemuse kuu × `Crime ID` | põhiloendur `count(DISTINCT crime_id)`, kõrval `sum(outcome_rows)` |
-| `quality_k5_2_negative_time_to_first_outcome` | K5.2 negatiivsed ajavahed (WARN) | kuritegu | üks rida vastuolulise kuriteo kohta |
+| `crime_outcome_summary` | abivaade andmelettidele 3 ja 4 ning vaatele `quality_negative_time_to_first_outcome` | kuritegu | üks rida `Crime ID` kohta: kuriteo kuu, seisund, esimese tulemuse kuu, ajavahe kuudes |
+| `quality_unlinked_outcome` | `unlinked_outcome` seoseta tulemused (WARN) | tulemuse kuu × `Crime ID` | põhiloendur `count(DISTINCT crime_id)`, kõrval `sum(outcome_rows)` |
+| `quality_negative_time_to_first_outcome` | `negative_time_to_first_outcome` negatiivsed ajavahed (WARN) | kuritegu | üks rida vastuolulise kuriteo kohta |
 
 ### Reeglid lühidalt
 
@@ -24,8 +24,8 @@ Kõik vaated on tavalised vaated. Need näitavad päringu hetke seisu ja ükski 
 - **Andmelett 3.** Süüdistus loeb ka siis, kui see on registreeritud enne kuriteo kuud (832 kuritegu). Kuude vastuolu mõjutab ainult andmeleti 4 ajavahet. Kolm seisundit annavad kokku `crimes_with_id`: `charged` (vähemalt üks `charged`-kategooria tulemus: otsene süüdistus või kohtutulemus), `other_outcome` ja `not_recorded` (teadmata, mitte „süüdistust pole”). Tundmatu tulemuse liik ei loe tulemuseks. `charged_pct` = `charged` / `crimes_with_id` × 100. Süüdistus ≠ süüdimõistmine ≠ lahendatud.
 - **Andmelett 4.** Esimene tulemus on varaseim teadaoleva liigiga tulemus. Ajavahe on täisarv kuudes, 0 = samas kuus. Keskmisse ja mediaani lähevad ainult mitte-negatiivsed ajavahed: negatiivne ajavahe on vastuolu ja loetakse eraldi. `contradictory` ja `no_outcome_recorded` on eraldi arvud. `crimes_with_outcome + contradictory + no_outcome_recorded = crimes_with_id`. Kohortide liitmiseks kasutada `months_sum / crimes_with_outcome`, mitte keskmiste keskmist. Mediaan on pidev (paarisarvu korral kahe keskmise väärtuse keskmine).
 - **Andmelett 5.** Vahistamine = `Suspect arrested` (ükskõik mis põhjusel; kohtukutse ei ole vahistamine). `outcome_unknown` = tulemus puudub, `Article found - Detailed outcome unavailable` või väärtus, mida vastavustabelis pole (formaati ei eeldata). `arrest_pct` = `arrests` / `searches` × 100. Nimetaja on kõik läbiotsimised, ka teadmata tulemusega (väljade leping). Praegu annab teadaoleva tulemusega nimetaja kahe komakohani ümardatult sama tulemuse (19,54%), sest teadmata tulemusi on 57.
-- **K5.1.** Tulemus, mille `Crime ID`-d kuritegude tabelis pole. Kui kuritegu hiljem laaditakse, kaob rida vaatest.
-- **K5.2.** Sama loogika mis andmeletis 4 (abivaade). `count(*)` = andmeleti 4 `contradictory` summa.
+- **`unlinked_outcome`.** Tulemus, mille `Crime ID`-d kuritegude tabelis pole. Kui kuritegu hiljem laaditakse, kaob rida vaatest.
+- **`negative_time_to_first_outcome`.** Sama loogika mis andmeletis 4 (abivaade). `count(*)` = andmeleti 4 `contradictory` summa.
 
 ## Ristkontrollid (7.8)
 
@@ -43,11 +43,11 @@ Fail [`sql/checks/marts_crosscheck.sql`](../sql/checks/marts_crosscheck.sql). `i
 | Andmelettide 3 ja 4 nimetajad ja teadmata kohordi kaupa | 0 erinevust | 0 |
 | Andmelett 4: tulemusega kuriteod (`DISTINCT ON`, sõltumatu) | 1 445 363 | 1 445 363 |
 | Andmelett 4: kuude summa (`age()`, sõltumatu) | 1 736 940 | 1 736 940 |
-| Andmelett 4: vastuolulised = K5.2 = P11 | 832 | 832 |
+| Andmelett 4: vastuolulised = `negative_time_to_first_outcome` = P11 | 832 | 832 |
 | P11 jaotus: 0 / 1 / 2–3 / 4–6 / 7–12 / > 12 kuud | 606 523 / 451 862 / 280 767 / 79 795 / 21 382 / 5 034 | sama |
 | P11: keskmine ja mediaan kõigi kohortide peale | 1,2 ja 1 | 1,2 ja 1 |
 | P4: tulemusega kuriteod (sh vastuolulised) | 1 446 195 | 1 446 195 |
-| K5.1: seoseta ID-d ja read (P4) | 24 032 ja 33 556 | 24 032 ja 33 556 |
+| `unlinked_outcome`: seoseta ID-d ja read (P4) | 24 032 ja 33 556 | 24 032 ja 33 556 |
 | Andmelett 2: kuud, kus on muutus (alates 2015-06) | 24 | 24 |
 | Andmelett 5: läbiotsimised, eesmärk teadmata (V11), `Article found` (P13) | 302 623, 86 467, 57 | sama |
 | Kohordi mitmetähenduslikkus: ID mitmes kuus | 0 | 0 |
@@ -101,7 +101,7 @@ Fail [`sql/checks/marts_crosscheck.sql`](../sql/checks/marts_crosscheck.sql). `i
 | Evidence of offences under the Act | 3 | 0 | 3 | 0 | 0,00 |
 | Fireworks | 2 | 1 | 1 | 0 | 50,00 |
 
-**K5:** seoseta tulemusi on 24 032 ID-d ja 33 556 rida (tulemuse kuud 2014-06…2017-05). Negatiivse ajavahega kuritegusid on 832 (kuni −13 kuud). Kõik 832 on andmeletis 3 seisundis `charged`.
+**Seosekontrollid:** seoseta tulemusi on 24 032 ID-d ja 33 556 rida (tulemuse kuud 2014-06…2017-05). Negatiivse ajavahega kuritegusid on 832 (kuni −13 kuud). Kõik 832 on andmeletis 3 seisundis `charged`.
 
 ## Jõudlus
 
@@ -114,8 +114,8 @@ Mõõdetud `check_stage7`-s, täisandmetel, ilma muu koormuseta, `EXPLAIN ANALYZ
 | `mart_3_charge_share` | 28,7 s | 3,0–3,2 s |
 | `mart_4_time_to_first_outcome` | 25,9 s | 3,9–4,1 s |
 | `mart_5_arrest_share` | 0,06 s | 0,03–0,09 s |
-| `quality_k5_1_unlinked_outcome` | 1,3 s | 1,2–1,4 s |
-| `quality_k5_2_negative_time_to_first_outcome` | 23,5 s (paralleelse koormuse ajal 160 s kuni üle 37 min) | 3,5–3,9 s |
+| `quality_unlinked_outcome` | 1,3 s | 1,2–1,4 s |
+| `quality_negative_time_to_first_outcome` | 23,5 s (paralleelse koormuse ajal 160 s kuni üle 37 min) | 3,5–3,9 s |
 
 Põhjus: abivaate ühendus loeb mõlemat tabelit `crime_id` järjekorras. Lihtsa indeksi korral tähendas see 742 MB tabeli lugemist juhuslikus järjekorras. Katvas indeksis on ka `month` (tulemustel lisaks `outcome_type`), nii et piisab ainult indeksi lugemisest (`Heap Fetches: 0`). Märkus: `count(*)` vaatest ei ole sobiv mõõtmisviis, sest planeerija jätab siis kasutamata `LEFT JOIN`-i ära.
 

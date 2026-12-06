@@ -12,8 +12,6 @@ def test_defaults_when_only_required_given():
     s = load_settings(BASE)
     assert (s.db_host, s.db_port) == ("localhost", 5432)
     assert s.data_dir == Path("data")
-    assert s.raw_dir == Path("data/raw")
-    assert s.log_level == "INFO"
 
 
 def test_missing_required_names_every_missing_variable():

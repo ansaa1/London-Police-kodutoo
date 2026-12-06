@@ -1,4 +1,4 @@
-"""Data mart and K5 views on a fresh test database (needs `docker compose up -d db` and a .env).
+"""Data mart and relation check views on a fresh test database (needs `docker compose up -d db` and a .env).
 
 The rows are inserted directly into the data tables: the views only read the tables, and
 the import rules are tested elsewhere. Every test builds the smallest data that shows one
@@ -198,14 +198,14 @@ def test_mart_4_first_known_outcome_contradictory_and_unknown(conn):
     ]
 
 
-def test_k5_2_lists_the_contradictory_crimes_of_mart_4(conn):
+def test_negative_time_view_lists_the_contradictory_crimes_of_mart_4(conn):
     crimes(conn, JAN, [("a", "Burglary"), ("d", "Burglary")])
     outcomes(conn, date(2015, 12, 1), [("d", "Local resolution")])
     outcomes(conn, JAN, [("a", "Local resolution")])
 
     rows = conn.execute(
         "SELECT crime_id, crime_month, first_outcome_month, months_to_first_outcome"
-        " FROM quality_k5_2_negative_time_to_first_outcome"
+        " FROM quality_negative_time_to_first_outcome"
     ).fetchall()
     contradictory = conn.execute(
         "SELECT sum(contradictory) FROM mart_4_time_to_first_outcome"
@@ -222,7 +222,7 @@ def test_mart_5_arrest_share_per_object_of_search(conn):
         ("Stolen goods", "Suspect summonsed to court"),  # summons is not an arrest
         ("Stolen goods", None),                                            # unknown
         ("Stolen goods", "Article found - Detailed outcome unavailable"),  # unknown
-        ("Stolen goods", "Brand new outcome"),                             # unknown (N5.9)
+        ("Stolen goods", "Brand new outcome"),                             # unknown
         (None, "Suspect arrested"),                    # purpose unknown: own group
         (None, "Nothing found - no further action"),
     ])
@@ -238,12 +238,12 @@ def test_mart_5_arrest_share_per_object_of_search(conn):
     ]
 
 
-def test_k5_1_unlinked_outcome_disappears_when_its_crime_is_loaded(conn):
+def test_unlinked_outcome_disappears_when_its_crime_is_loaded(conn):
     crimes(conn, JAN, [("y", "Burglary")])
     outcomes(conn, JAN, [("x", "Suspect charged"), ("x", "Suspect charged"),
                          ("y", "Suspect charged")])
 
-    unlinked = "SELECT month, crime_id, outcome_rows FROM quality_k5_1_unlinked_outcome"
+    unlinked = "SELECT month, crime_id, outcome_rows FROM quality_unlinked_outcome"
     assert conn.execute(unlinked).fetchall() == [(JAN, "x", 2)]
 
     crimes(conn, FEB, [("x", "Burglary")])   # the crime arrives later
@@ -253,6 +253,6 @@ def test_k5_1_unlinked_outcome_disappears_when_its_crime_is_loaded(conn):
 def test_empty_database_gives_empty_marts(conn):
     for view in ("mart_1_crimes", "mart_2_year_over_year", "mart_3_charge_share",
                  "mart_4_time_to_first_outcome", "mart_5_arrest_share",
-                 "quality_k5_1_unlinked_outcome",
-                 "quality_k5_2_negative_time_to_first_outcome"):
+                 "quality_unlinked_outcome",
+                 "quality_negative_time_to_first_outcome"):
         assert conn.execute(f"SELECT count(*) FROM {view}").fetchone()[0] == 0, view

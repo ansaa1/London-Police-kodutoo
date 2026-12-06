@@ -1,4 +1,4 @@
-"""run_monthly on a fresh test database (seam S-3): which files of the input folder are
+"""run_monthly on a fresh test database: which files of the input folder are
 imported, the result of the run and the state of the database, checked together.
 
 Needs `docker compose up -d db` and a .env.
@@ -101,8 +101,8 @@ def test_new_files_are_imported_by_month_street_first(settings: Settings):
 
 
 def test_unchanged_folder_gives_no_new_data_and_imports_nothing(settings: Settings):
-    """E1-B: a file whose checksum is the active import of its type and month (K1.2) is not
-    a candidate. NO_NEW_DATA proves that the monthly check happened (N3.5)."""
+    """A file whose checksum is the active import of its type and month is not a candidate.
+    NO_NEW_DATA proves that the monthly check happened."""
     street(incoming(settings), "2016-03", ["a1"])
     run_monthly(settings)
 
@@ -123,7 +123,6 @@ def test_empty_folder_gives_no_new_data(settings: Settings):
 
 
 def test_changed_file_of_a_loaded_month_is_imported_again(settings: Settings):
-    """N3.3: a new version of a loaded month replaces it."""
     street(incoming(settings), "2016-03", ["a1"])
     run_monthly(settings)
     street(incoming(settings), "2016-03", ["c3"])
@@ -136,10 +135,10 @@ def test_changed_file_of_a_loaded_month_is_imported_again(settings: Settings):
 
 
 def test_failed_file_does_not_stop_the_others_and_gets_a_new_chance(settings: Settings):
-    """N3.5: the run is FAILED, the other files are loaded, and the next run tries only the
+    """The run is FAILED, the other files are loaded, and the next run tries only the
     failed file again, because it has no successful import."""
     folder = incoming(settings)
-    write(folder / "2016-03-london-street.csv", [STREET_HEADER])  # K2.4: header only
+    write(folder / "2016-03-london-street.csv", [STREET_HEADER])  # no_records: header only
     outcomes(folder, "2016-03", ["a1"])
 
     first = run_monthly(settings)
@@ -162,11 +161,11 @@ def test_failed_file_does_not_stop_the_others_and_gets_a_new_chance(settings: Se
 def test_only_visible_csv_files_are_read_and_a_bad_name_fails_without_stopping_the_run(
     settings: Settings,
 ):
-    """C30 (user decision): only visible .csv files are files of the source. A CSV whose name
+    """Only visible .csv files are files of the source. A CSV whose name
     has no valid type and month cannot be checked against the active imports, so it goes to
-    the import and fails there (K1.3) with the reason; the next file is still imported."""
+    the import and fails there (unrecognized_file_name) with the reason; the next file is still imported."""
     folder = incoming(settings)
-    write(folder / "2016-13-london-street.csv", [STREET_HEADER])  # month 13: K1.3
+    write(folder / "2016-13-london-street.csv", [STREET_HEADER])  # month 13: unrecognized_file_name
     write(folder / "notes.csv", ["something"])
     write(folder / "notes.txt", ["not a csv"])
     write(folder / ".hidden.csv", ["hidden"])
@@ -185,7 +184,10 @@ def test_only_visible_csv_files_are_read_and_a_bad_name_fails_without_stopping_t
         errors = conn.execute(
             "SELECT error_message FROM import_run WHERE status = 'FAILED' ORDER BY id"
         ).fetchall()
-    assert [e[0].split(":")[0] for e in errors] == ["K1.3", "K1.3"]
+    assert [e[0] for e in errors] == [
+        "month 2016-13 in file name '2016-13-london-street.csv' does not exist",
+        "file name 'notes.csv' is not YYYY-MM-london-<type>.csv",
+    ]
 
 
 def test_missing_input_folder_fails_the_run(settings: Settings):
@@ -200,7 +202,7 @@ def test_missing_input_folder_fails_the_run(settings: Settings):
 
 
 def test_second_run_while_one_is_running_is_refused(settings: Settings):
-    """N3.4 (3): two runs never import at the same time. The second one writes nothing."""
+    """A second run writes nothing while another run holds the import lock."""
     street(incoming(settings), "2016-03", ["a1"])
 
     with exclusive(settings), pytest.raises(AlreadyRunning):
@@ -222,7 +224,7 @@ def test_manual_import_is_refused_during_a_run(settings: Settings):
 
 
 def test_rows_left_started_by_a_crash_are_closed_and_the_file_is_imported(settings: Settings):
-    """D4-A leaves STARTED behind when the process dies. Under the lock no other run is
+    """A process that dies leaves its run marked STARTED. Under the lock no other run is
     active, so the next run marks those rows FAILED and the file is new again."""
     street(incoming(settings), "2016-03", ["a1"])
     with db.connect(settings) as conn:
@@ -239,7 +241,7 @@ def test_rows_left_started_by_a_crash_are_closed_and_the_file_is_imported(settin
     result = run_monthly(settings)
 
     assert result.status == "SUCCESS"
-    message = "interrupted: still STARTED when a later run began"
+    message = "interrupted: the process stopped before it finished"
     with db.connect(settings) as conn:
         assert monthly_run(conn, crashed) == ("FAILED", True, message)
         assert conn.execute(
@@ -299,7 +301,7 @@ WRITES_UNDER_LOCK = """
 
 
 def test_every_write_of_a_run_comes_from_the_session_that_holds_the_lock(settings: Settings):
-    """C35-C36 (user decision): if the writes used another connection than the lock, a broken
+    """If the writes used another connection than the lock, a broken
     lock connection would let a new run start while the old one still writes."""
     street(incoming(settings), "2016-03", ["a1"])
     with db.connect(settings) as conn:
@@ -330,7 +332,7 @@ KILL_SESSION_ONCE = """
 
 
 def test_lost_connection_during_an_import_reaches_the_retry_of_the_run(settings: Settings):
-    """C37 (user decision): a lost connection inside import_file is not a FAILED file but a
+    """A lost connection inside import_file is not a FAILED file but a
     transient failure: run-monthly is started again, closes what the broken attempt left
     STARTED and imports the file."""
     street(incoming(settings), "2016-03", ["a1"])
@@ -356,14 +358,14 @@ def test_lost_connection_during_an_import_reaches_the_retry_of_the_run(settings:
 def test_scheduler_retries_a_crashed_run_but_not_a_finished_run_with_failed_files(
     settings: Settings,
 ):
-    """C40 (user decision): a month is checked once a run has finished, even if a file needs
+    """A month is checked once a run has finished, even if a file needs
     fixing. A run that died (STARTED, later closed as interrupted) leaves the month due."""
     settings = replace(settings, schedule_day=1, schedule_time=time(0, 0))
     now = datetime.now(UTC)
     with db.connect(settings) as conn:
         conn.execute("INSERT INTO monthly_run (status) VALUES ('STARTED')")  # crashed run
         conn.commit()
-    write(incoming(settings) / "2016-03-london-street.csv", [STREET_HEADER])  # K2.4: FAILED
+    write(incoming(settings) / "2016-03-london-street.csv", [STREET_HEADER])  # no_records: FAILED
 
     tick(settings, now)  # due: the crashed run does not count
     tick(settings, now)  # not due: the run finished, its file needs fixing

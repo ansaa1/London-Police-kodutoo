@@ -1,4 +1,4 @@
--- Cross-checks of the data marts (stage 7.8). Not applied by init-db (it only runs sql/*.sql).
+-- Cross-checks of the data marts. Not applied by init-db (it only runs sql/*.sql).
 -- Run: docker compose exec -T db psql -U <user> -d <database> -f - < sql/checks/marts_crosscheck.sql
 -- Every row is one check: expected and actual must be equal (ok = true).
 --
@@ -11,7 +11,7 @@
 SET max_parallel_workers_per_gather = 0;
 
 WITH active_street AS (
-    -- Active import = latest SUCCESS per file type and period (K1.2).
+    -- Active import = latest SUCCESS per file type and period.
     SELECT DISTINCT ON (period) period, rows_loaded
     FROM import_run
     WHERE file_type = 'street' AND status = 'SUCCESS'
@@ -81,7 +81,8 @@ checks (part, check_name, expected, actual) AS (
     SELECT 1, '4: months sum (independent, age())',
         (SELECT sum(months) FROM gaps WHERE months >= 0), (SELECT sum(months_sum) FROM m4)
     UNION ALL
-    SELECT 1, '4: contradictory = K5.2 rows', (SELECT count(*) FROM quality_k5_2_negative_time_to_first_outcome),
+    SELECT 1, '4: contradictory = rows in the negative time view',
+        (SELECT count(*) FROM quality_negative_time_to_first_outcome),
         (SELECT sum(contradictory) FROM m4)
     UNION ALL
     SELECT 1, '4: contradictory (independent, age())',
@@ -93,16 +94,16 @@ checks (part, check_name, expected, actual) AS (
     SELECT 1, '5: groups where outcomes do not add up', 0,
         (SELECT count(*) FROM mart_5_arrest_share WHERE arrests + other_outcome + outcome_unknown <> searches)
     UNION ALL
-    SELECT 1, 'K5.1: unlinked IDs (independent, LEFT JOIN)',
+    SELECT 1, 'unlinked_outcome: unlinked IDs (independent, LEFT JOIN)',
         (SELECT count(DISTINCT o.crime_id) FROM outcome o
          LEFT JOIN (SELECT DISTINCT crime_id FROM crime) c USING (crime_id) WHERE c.crime_id IS NULL),
-        (SELECT count(DISTINCT crime_id) FROM quality_k5_1_unlinked_outcome)
+        (SELECT count(DISTINCT crime_id) FROM quality_unlinked_outcome)
     UNION ALL
     SELECT 1, 'crime IDs in more than one month (cohort ambiguous)', 0,
         (SELECT count(*) FROM (SELECT crime_id FROM crime WHERE crime_id IS NOT NULL
                                GROUP BY crime_id HAVING count(DISTINCT month) > 1) x)
     -- Part 2: profiling figures (2014-06..2017-05 files) ------------------------------------
-    UNION ALL SELECT 2, 'P1/4.6: crime records', 2210264, (SELECT sum(crime_records) FROM mart_1_crimes)
+    UNION ALL SELECT 2, 'P1/P2: crime records (ID rows minus exact copies)', 2210264, (SELECT sum(crime_records) FROM mart_1_crimes)
     UNION ALL SELECT 2, 'P2: crimes (distinct IDs)', 2141607, (SELECT sum(crimes_with_id) FROM m3)
     UNION ALL SELECT 2, 'P9: charged crimes', 222593, (SELECT sum(charged) FROM m3)
     UNION ALL SELECT 2, 'P4: crimes with an outcome', 1446195,
@@ -118,14 +119,14 @@ checks (part, check_name, expected, actual) AS (
         (SELECT round(sum(months_sum) / sum(crimes_with_outcome), 1) FROM m4)
     UNION ALL SELECT 2, 'P11: median months (all cohorts)', 1,
         (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY months)::numeric FROM gaps WHERE months >= 0)
-    UNION ALL SELECT 2, 'P4: unlinked outcome IDs (K5.1)', 24032,
-        (SELECT count(DISTINCT crime_id) FROM quality_k5_1_unlinked_outcome)
-    UNION ALL SELECT 2, 'P4: unlinked outcome rows (K5.1)', 33556,
-        (SELECT sum(outcome_rows) FROM quality_k5_1_unlinked_outcome)
+    UNION ALL SELECT 2, 'P4: unlinked outcome IDs', 24032,
+        (SELECT count(DISTINCT crime_id) FROM quality_unlinked_outcome)
+    UNION ALL SELECT 2, 'P4: unlinked outcome rows', 33556,
+        (SELECT sum(outcome_rows) FROM quality_unlinked_outcome)
     UNION ALL SELECT 2, 'P6/V4: months with a year-over-year change (from 2015-06)', 24,
         (SELECT count(change) FROM mart_2_year_over_year)
-    UNION ALL SELECT 2, '4.12: searches', 302623, (SELECT sum(searches) FROM mart_5_arrest_share)
-    UNION ALL SELECT 2, 'V11: purpose unknown (4.5)', 86467,
+    UNION ALL SELECT 2, 'P5: searches', 302623, (SELECT sum(searches) FROM mart_5_arrest_share)
+    UNION ALL SELECT 2, 'V11: purpose unknown', 86467,
         (SELECT searches FROM mart_5_arrest_share WHERE object_of_search IS NULL)
     UNION ALL SELECT 2, 'P13: outcome unavailable (Article found)', 57,
         (SELECT sum(outcome_unknown) FROM mart_5_arrest_share)

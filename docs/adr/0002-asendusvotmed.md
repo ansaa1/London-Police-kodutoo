@@ -20,10 +20,10 @@ Lisaks laaditakse ka tulemused, mille kuritegu andmebaasis ei leidu (33 556 rida
 
 1. Igal andmetabelil on **asendusvõti** (`bigint GENERATED ALWAYS AS IDENTITY`). Looduslikku unikaalsust ei nõuta.
 2. **Välisvõti on ainult seal, kus seose puudumine on viga:** andmerida → `import_run`.
-3. **Tulemuselt kuriteole välisvõtit ei ole.** Seose puudumist loendab kontroll K5.1.
-4. **Kategoorialt vastavustabelile välisvõtit ei ole.** Tundmatu väärtus laaditakse muutmata (N5, K3.13), vaated kasutavad `LEFT JOIN`-i.
-5. Perioodi veerg: kuritegudel ja tulemustel on see `month` (alati võrdne faili perioodiga, K3.7), läbiotsimistel eraldi `period`. Kõigil andmeridadel on `import_run_id`.
-6. **Perioodi vastavus on andmebaasis tagatud liitvälisvõtmega.** `import_run` tabelil on unikaalsus (`import_run_id`, `period`). Kuriteo ja tulemuse rida viitab sellele paarina (`import_run_id`, `month`), läbiotsimise rida paarina (`import_run_id`, `period`). Laadimine tagab vastavuse juba Pythonis (K3.7, K3.18). Liitvälisvõti on viimane turvavõrk: perioodi asendamine sõltub täielikult sellest, et rea kuu = impordi periood, ja vale kuuga rida kustutaks järgmisel impordil valesid andmeid.
+3. **Tulemuselt kuriteole välisvõtit ei ole.** Seose puudumist loendab kontroll `unlinked_outcome`.
+4. **Kategoorialt vastavustabelile välisvõtit ei ole.** Tundmatu väärtus laaditakse muutmata (N5, `unknown_category`), vaated kasutavad `LEFT JOIN`-i.
+5. Perioodi veerg: kuritegudel ja tulemustel on see `month` (alati võrdne faili perioodiga, `invalid_month`), läbiotsimistel eraldi `period`. Kõigil andmeridadel on `import_run_id`.
+6. **Perioodi vastavus on andmebaasis tagatud liitvälisvõtmega.** `import_run` tabelil on unikaalsus (`import_run_id`, `period`). Kuriteo ja tulemuse rida viitab sellele paarina (`import_run_id`, `month`), läbiotsimise rida paarina (`import_run_id`, `period`). Laadimine tagab vastavuse juba Pythonis (`invalid_month`, `invalid_search_date`). Liitvälisvõti on viimane turvavõrk: perioodi asendamine sõltub täielikult sellest, et rea kuu = impordi periood, ja vale kuuga rida kustutaks järgmisel impordil valesid andmeid.
 
 ## Kaalutud variandid
 
@@ -57,7 +57,7 @@ Tabel `crime` (`Crime ID` PK, kuu, LSOA) ja kuriteokirjete tabel liigiga. P2 jä
 | N1 | täidetud |
 
 **Plussid:** normaliseeritud mudel. Andmeletid 3–4 loendavad otse olemeid.
-**Miinused:** P2 on vaatlus, mitte garantii, nii et selle tagamiseks oleks vaja lisakontrolli. ID-ta kuritegu (K3.4) ei mahu sellesse mudelisse. Välisvõtit tulemustelt ei saaks ikkagi kasutada (P4).
+**Miinused:** P2 on vaatlus, mitte garantii, nii et selle tagamiseks oleks vaja lisakontrolli. ID-ta kuritegu (`missing_crime_id`) ei mahu sellesse mudelisse. Välisvõtit tulemustelt ei saaks ikkagi kasutada (P4).
 
 ## Kompromissid
 
@@ -66,7 +66,7 @@ Looduslik võti tähendaks kas andmete kaotamist (koopiate või liikide eemaldam
 ## Tagajärjed
 
 - **Lihtsamaks läheb:** laadimine. Perioodi asendamine on lihtsalt kustutamine ja `COPY`.
-- **Raskemaks läheb:** andmebaas ise ei taga kuriteo ega tulemuse unikaalsust. Seda tagavad lepingu reeglid (K3.14) ja K5 loendurid.
+- **Raskemaks läheb:** andmebaas ise ei taga kuriteo ega tulemuse unikaalsust. Seda tagavad lepingu reeglid (`exact_copy_removed`) ja seosekontrollide loendurid.
 - **Hiljem üle vaadata:** kui allikas hakkab andma unikaalset tulemuse või läbiotsimise ID-d, saab lisada loodusliku unikaalsuse.
 
 ## Tegevused

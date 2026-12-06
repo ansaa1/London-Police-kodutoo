@@ -50,7 +50,7 @@ SELECT
     f.error_message
 FROM flagged f
 -- Only the active import is compared: the rows of a replaced import are deleted, so its
--- rows_loaded is history, not today's row count (user decision on 6c). CASE runs only the
+-- rows_loaded is history, not today's row count. CASE runs only the
 -- subquery of the file type.
 CROSS JOIN LATERAL (
     SELECT CASE WHEN f.is_active THEN
@@ -68,12 +68,13 @@ CROSS JOIN LATERAL (
 
 COMMENT ON VIEW report_import IS
     'Import report: one row per file import (every attempt: SUCCESS, SKIPPED, FAILED, STARTED). '
-    'data_month is NULL when the file was rejected before its month was known (K1.1, K1.3).';
+    'data_month is NULL when the file was rejected before its month was known '
+    '(file missing, empty or badly named).';
 COMMENT ON COLUMN report_import.is_active IS
     'The latest SUCCESS of this file type and month: its rows are the data in the tables. '
     'A later FAILED or SKIPPED attempt does not change it.';
 COMMENT ON COLUMN report_import.replaced_previous IS
-    'A SUCCESS that replaced an earlier SUCCESS of the same file type and month (N3.3).';
+    'A SUCCESS that replaced an earlier SUCCESS of the same file type and month.';
 COMMENT ON COLUMN report_import.rows_in_table IS
     'Rows of this import in its data table today. Only for the active import, else NULL.';
 COMMENT ON COLUMN report_import.rows_consistent IS
@@ -145,7 +146,7 @@ LEFT JOIN import_run r ON r.monthly_run_id = m.id
 GROUP BY m.id;
 
 COMMENT ON VIEW report_run IS
-    'Import report, run log (N4.1): one row per run-monthly with its result, the number of '
+    'Import report, run log: one row per run-monthly with its result, the number of '
     'files per status and the volume of the successful imports. error_message: why the run '
     'as a whole failed (infrastructure, interruption); file errors are in report_import.';
 COMMENT ON COLUMN report_run.rows_read IS

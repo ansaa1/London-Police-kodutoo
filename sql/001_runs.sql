@@ -14,16 +14,13 @@ CREATE TABLE IF NOT EXISTS monthly_run (
     error_message text
 );
 
--- Databases created before stage 5 get the column on the next init-db.
-ALTER TABLE monthly_run ADD COLUMN IF NOT EXISTS error_message text;
-
 COMMENT ON TABLE monthly_run IS
     'One automatic run (run-monthly). NO_NEW_DATA proves that the monthly check happened (N3).';
 
 CREATE TABLE IF NOT EXISTS import_run (
     id                      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     monthly_run_id          bigint REFERENCES monthly_run (id),
-    -- File type, period and checksum are unknown when K1 fails before they are determined.
+    -- File type, period and checksum stay NULL when the file is missing, empty or badly named.
     file_type               text CHECK (file_type IN ('street', 'outcomes', 'stop_search')),
     period                  date CHECK (extract(day FROM period) = 1),
     file_name               text NOT NULL,
@@ -33,7 +30,7 @@ CREATE TABLE IF NOT EXISTS import_run (
     finished_at             timestamptz,
     status                  text NOT NULL
         CHECK (status IN ('STARTED', 'SUCCESS', 'FAILED', 'SKIPPED')),
-    -- K4.1 accounting groups: every source row is in exactly one group.
+    -- Row accounting groups: every source row is in exactly one group.
     rows_read               bigint CHECK (rows_read >= 0),
     rows_asb                bigint CHECK (rows_asb >= 0),
     rows_rejected           bigint CHECK (rows_rejected >= 0),
@@ -48,7 +45,7 @@ CREATE TABLE IF NOT EXISTS import_run (
         status NOT IN ('SUCCESS', 'SKIPPED')
         OR (file_type IS NOT NULL AND period IS NOT NULL AND file_sha256 IS NOT NULL)
     ),
-    -- K4.1: rows read = ASB + rejected + duplicates removed + loaded. On SUCCESS all five
+    -- Row balance: rows read = ASB + rejected + duplicates removed + loaded. On SUCCESS all five
     -- counters must be filled (a group that does not occur is written as 0): a comparison
     -- with NULL is UNKNOWN, and CHECK would let UNKNOWN pass.
     CONSTRAINT import_run_balance_check CHECK (
@@ -65,6 +62,7 @@ CREATE TABLE IF NOT EXISTS import_run (
 );
 
 COMMENT ON TABLE import_run IS
-    'One file import. The active import of a file type and period is its latest SUCCESS (K1.2).';
+    'One file import. The active import of a file type and period is its latest SUCCESS; '
+    'a file with the same content is skipped.';
 
 CREATE INDEX IF NOT EXISTS import_run_type_period_idx ON import_run (file_type, period);

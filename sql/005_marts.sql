@@ -1,5 +1,5 @@
--- Data marts (N5) and K5 relation checks. They are plain views, so they always show the
--- current state of the data tables (decision K5-C): an outcome stops being "unlinked" as
+-- Data marts (N5) and relation checks. They are plain views, so they always show the
+-- current state of the data tables: an outcome stops being "unlinked" as
 -- soon as its crime is loaded. Definitions and limitations: docs/07_andmeletid.md.
 --
 -- Views hold no data, so init-db drops and recreates them: a changed definition, also a
@@ -12,8 +12,8 @@ DROP VIEW IF EXISTS mart_2_year_over_year;
 DROP VIEW IF EXISTS mart_3_charge_share;
 DROP VIEW IF EXISTS mart_4_time_to_first_outcome;
 DROP VIEW IF EXISTS mart_5_arrest_share;
-DROP VIEW IF EXISTS quality_k5_1_unlinked_outcome;
-DROP VIEW IF EXISTS quality_k5_2_negative_time_to_first_outcome;
+DROP VIEW IF EXISTS quality_unlinked_outcome;
+DROP VIEW IF EXISTS quality_negative_time_to_first_outcome;
 DROP VIEW IF EXISTS crime_outcome_summary;
 
 -- Data mart 1 -------------------------------------------------------------------------------
@@ -42,7 +42,7 @@ COMMENT ON VIEW mart_1_crimes IS
 COMMENT ON COLUMN mart_1_crimes.month IS 'Crime month (Month of the street file), first day of the month.';
 COMMENT ON COLUMN mart_1_crimes.police_force IS 'Reported by. NULL = unknown.';
 COMMENT ON COLUMN mart_1_crimes.crime_type IS
-    'Crime type from the crime_type mapping table. NULL = unknown: missing or not in the table (N5.9).';
+    'Crime type from the crime_type mapping table. NULL = unknown: missing or not in the table.';
 COMMENT ON COLUMN mart_1_crimes.crime_records IS 'Number of crime records.';
 
 -- Data mart 2 -------------------------------------------------------------------------------
@@ -77,7 +77,7 @@ COMMENT ON VIEW mart_2_year_over_year IS
     'London police forces (Metropolitan Police Service, City of London Police), per month '
     'against the same calendar month one year earlier. "All of London" means all their records: '
     'the total also includes records located outside London and records with an unknown '
-    'location, so it is not a count for geographic London (decision V4). Same unit and rows as '
+    'location, so it is not a count for geographic London. Same unit and rows as '
     'data mart 1, so its monthly sum equals crime_records here (cross-check 1-2). Coverage comes '
     'from the import metadata: a '
     'month is covered when its street file was imported successfully. One row per covered month. '
@@ -91,11 +91,11 @@ COMMENT ON COLUMN mart_2_year_over_year.change IS 'Absolute change. NULL when th
 COMMENT ON COLUMN mart_2_year_over_year.change_pct IS
     'Change in percent of the previous year, 2 decimals. NULL when the previous year is not covered or has 0 records.';
 
--- Shared logic for data marts 3 and 4 and K5.2 ---------------------------------------------
+-- Shared logic for data marts 3 and 4 and the negative time check -------------------------
 
 CREATE VIEW crime_outcome_summary AS
 WITH crimes AS (
-    -- A crime is one distinct Crime ID. Its records are always in one month in the data (P2);
+    -- A crime is one distinct Crime ID. Its records are always in one month in the data (profiling);
     -- if that ever changes, the earliest month is the crime month.
     SELECT crime_id, min(month) AS crime_month
     FROM crime
@@ -104,7 +104,7 @@ WITH crimes AS (
 ),
 known_outcomes AS (
     -- Only outcomes with a known type (inner join with the mapping table): an unknown value
-    -- may not be an outcome at all (N5.9, decision 5a).
+    -- may not be an outcome at all.
     SELECT
         o.crime_id,
         min(o.month) AS first_outcome_month,
@@ -130,7 +130,8 @@ LEFT JOIN known_outcomes k ON k.crime_id = c.crime_id;
 
 COMMENT ON VIEW crime_outcome_summary IS
     'One row per crime (distinct Crime ID) with its recorded outcomes: the shared logic of data '
-    'marts 3 and 4 and check K5.2. Only outcomes with a known outcome type count. '
+    'marts 3 and 4 and the view quality_negative_time_to_first_outcome. Only outcomes with a '
+    'known outcome type count. '
     'outcome_state: charged = at least one outcome in the charged category (a direct charge or a '
     'court result; a charge is not a conviction); other_outcome = known outcomes, none charged; '
     'not_recorded = no known outcome, which means unknown, not "no charge". '
@@ -182,7 +183,8 @@ COMMENT ON VIEW mart_4_time_to_first_outcome IS
     'Data mart 4: time from crime registration to the first outcome, per cohort (crime month). '
     'Unit: crime (distinct Crime ID). First outcome = earliest outcome with a known type. '
     'Precision is one month: 0 = same month. Only crimes with a non-negative time are in the '
-    'average and median; contradictory (outcome before the crime, K5.2) and no_outcome_recorded '
+    'average and median; contradictory (outcome before the crime, listed in '
+    'quality_negative_time_to_first_outcome) and no_outcome_recorded '
     '(unknown) are counted separately. crimes_with_outcome + contradictory + no_outcome_recorded '
     '= crimes_with_id. To combine cohorts, use months_sum / crimes_with_outcome, not the average '
     'of averages; medians cannot be combined.';
@@ -214,25 +216,27 @@ COMMENT ON VIEW mart_5_arrest_share IS
     'not in the mapping table, or recorded as unavailable; these searches are in the denominator.';
 COMMENT ON COLUMN mart_5_arrest_share.arrest_pct IS 'arrests / searches * 100, 2 decimals.';
 
--- K5: relation checks after loading (WARN, separate counters) ------------------------------
+-- Relation checks after loading (WARN, separate counters) ---------------------------------
 
-CREATE VIEW quality_k5_1_unlinked_outcome AS
+CREATE VIEW quality_unlinked_outcome AS
 SELECT o.month, o.crime_id, count(*) AS outcome_rows
 FROM outcome o
 WHERE NOT EXISTS (SELECT 1 FROM crime c WHERE c.crime_id = o.crime_id)
 GROUP BY o.month, o.crime_id;
 
-COMMENT ON VIEW quality_k5_1_unlinked_outcome IS
-    'K5.1 (WARN): outcomes whose crime is not in the crime table, one row per outcome month and '
+COMMENT ON VIEW quality_unlinked_outcome IS
+    'Check unlinked_outcome (WARN): outcomes whose crime is not in the crime table, one row per '
+    'outcome month and '
     'Crime ID. Main counter: count(DISTINCT crime_id); also sum(outcome_rows). Current state: '
     'the row disappears when the crime is loaded later. Outcome rows of any type count.';
 
-CREATE VIEW quality_k5_2_negative_time_to_first_outcome AS
+CREATE VIEW quality_negative_time_to_first_outcome AS
 SELECT crime_id, crime_month, first_outcome_month, months_to_first_outcome
 FROM crime_outcome_summary
 WHERE months_to_first_outcome < 0;
 
-COMMENT ON VIEW quality_k5_2_negative_time_to_first_outcome IS
-    'K5.2 (WARN): crimes whose first known outcome is recorded before the crime month, one row '
+COMMENT ON VIEW quality_negative_time_to_first_outcome IS
+    'Check negative_time_to_first_outcome (WARN): crimes whose first known outcome is recorded '
+    'before the crime month, one row '
     'per Crime ID. Same logic as data mart 4 (crime_outcome_summary); count(*) equals the sum of '
     'mart_4_time_to_first_outcome.contradictory.';

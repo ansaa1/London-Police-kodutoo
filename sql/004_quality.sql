@@ -4,7 +4,8 @@
 
 CREATE TABLE IF NOT EXISTS quality_count (
     import_run_id bigint NOT NULL REFERENCES import_run (id),
-    check_id      text NOT NULL CHECK (check_id ~ '^K[1-5]\.[0-9]+$'),
+    -- Check name from the quality catalog, e.g. invalid_month.
+    check_id      text NOT NULL CHECK (check_id ~ '^[a-z][a-z0-9_]*$'),
     severity      text NOT NULL CHECK (severity IN ('INFO', 'WARN', 'FIX', 'REJECT', 'FATAL')),
     count         bigint NOT NULL CHECK (count >= 0),
     PRIMARY KEY (import_run_id, check_id)
@@ -15,7 +16,7 @@ COMMENT ON TABLE quality_count IS 'Total per check per import: input for the mon
 CREATE TABLE IF NOT EXISTS quality_example (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     import_run_id bigint NOT NULL REFERENCES import_run (id),
-    check_id      text NOT NULL CHECK (check_id ~ '^K[1-5]\.[0-9]+$'),
+    check_id      text NOT NULL CHECK (check_id ~ '^[a-z][a-z0-9_]*$'),
     severity      text NOT NULL CHECK (severity IN ('INFO', 'WARN', 'FIX', 'REJECT', 'FATAL')),
     line_number   bigint CHECK (line_number >= 1),
     column_name   text,

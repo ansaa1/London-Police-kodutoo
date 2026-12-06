@@ -1,9 +1,10 @@
-"""Database writes of one import. Internal to importer: no other module calls it.
+"""Database reads and writes of one import. importer writes through it; monthly only uses
+active_sha256 to find the new files.
 
 Every function writes on the autocommit session that holds the lock (lock.exclusive).
-STARTED and the K1 identity are statements of their own and FAILED is a transaction of its
-own after the rollback, so they survive a failed import (decision D4-A). The period is
-replaced in one explicit transaction together with SUCCESS (decision in 3.5).
+STARTED and the file identity (type, period, checksum) are statements of their own and FAILED
+is a transaction of its own after the rollback, so they survive a failed import. The period
+is replaced in one explicit transaction together with SUCCESS.
 
 finished_at is clock_timestamp(): now() is the start of the transaction, so the time of
 DELETE and COPY would be missing from the duration of a successful import.
@@ -51,7 +52,7 @@ def identify_run(
     sha256: str,
     size: int,
 ) -> None:
-    """K1 result: the composite foreign key needs the period before COPY."""
+    """Store type, period and checksum. The composite foreign key needs the period before COPY."""
     conn.execute(
         "UPDATE import_run SET file_type = %s, period = %s, file_sha256 = %s, "
         "file_size_bytes = %s WHERE id = %s",
@@ -60,7 +61,7 @@ def identify_run(
 
 
 def active_sha256(conn: psycopg.Connection, file_type: str, period: date) -> str | None:
-    """Checksum of the active import: the latest SUCCESS of this file type and period (K1.2)."""
+    """Checksum of the active import: the latest SUCCESS of this file type and period."""
     row = conn.execute(
         "SELECT file_sha256 FROM import_run WHERE file_type = %s AND period = %s "
         "AND status = 'SUCCESS' ORDER BY id DESC LIMIT 1",
@@ -123,7 +124,7 @@ def _write_quality(
 
 
 def known_categories(conn: psycopg.Connection) -> Mapping[str, Set[str]]:
-    """Known values of the mapping tables (K3.13)."""
+    """Known values of the mapping tables; other values are logged as unknown_category."""
     return {
         "crime_type": {row[0] for row in conn.execute("SELECT crime_type FROM crime_type")},
         "outcome_type": {row[0] for row in conn.execute("SELECT outcome_type FROM outcome_type")},
@@ -144,7 +145,7 @@ def replace_period(
         with conn.cursor().copy(f"COPY {table} ({columns}) FROM STDIN") as copy:
             for row in validated.rows:
                 copy.write_row((run_id, *row))
-        # Decision 11-C: every rejected row; WARN and FIX up to 5 examples; INFO the count only.
+        # Keep every rejected row and up to five examples per warning or fix.
         examples = [
             (r.check_id, "REJECT", r.line_number, r.column, r.value, r.reason)
             for r in validated.rejected

@@ -75,7 +75,7 @@ def test_stop_and_search_month_comes_from_date(tmp_path: Path):
 
 
 def test_multi_line_record_stops_the_split_and_leaves_incoming_unchanged(tmp_path: Path):
-    """Finding S1: one physical line is one record. A line break inside a quoted field stops
+    """In the source one physical line is one record. A line break inside a quoted field stops
     the split, and no file from the broken split reaches incoming/."""
     source = tmp_path / "london-street.csv"
     # The break is in the last field, so line 3 still has 12 fields: only the open quote shows it.

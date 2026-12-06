@@ -1,10 +1,10 @@
 """Simulate monthly deliveries: split a historical CSV into one file per month.
 
 Not part of the pipeline. The pipeline only sees the files in the input folder,
-as it would with a real monthly delivery (N3.1).
+as it would with a real monthly delivery.
 
 Every month file gets the source header and that month's lines byte for byte,
-so the import checks (K2, K3) see the real source content.
+so the import checks see the real source content.
 
 The month files are written to a temporary folder next to out_dir and moved into
 out_dir only after the whole source has been split. A broken split leaves out_dir
@@ -49,13 +49,14 @@ def _write_months(source: Path, file_type: str, target: Path) -> dict[str, int]:
             header = src.readline()
             header_columns = _columns(header)
             month_index = header_columns.index(MONTH_COLUMN[file_type])
-            # Line 1 is the header. Finding S1: every record fits on one physical line.
+            # Line 1 is the header. Profiling found that every record fits on one physical line.
             # A quoted line break shows as an open quote (an odd number of '"', since a
             # quote inside a value is doubled) or as a wrong field count.
             for line_number, line in enumerate(src, start=2):
                 if line.count(b'"') % 2:
                     raise ValueError(
-                        f"{source.name} line {line_number}: open quote (multi-line record?)"
+                        f"{source.name} line {line_number}: unclosed quote, "
+                        "a record may span several lines"
                     )
                 columns = _columns(line)
                 if len(columns) != len(header_columns):

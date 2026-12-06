@@ -1,7 +1,8 @@
 -- Data tables. Only the rows and columns needed by data marts, relations or checks are loaded.
 -- Surrogate keys change when a period is reloaded: never reference them from outside (ADR-0002).
 -- The composite foreign key (import_run_id, month/period) guarantees in the database that a
--- row belongs to an import of the same period. The loader already guarantees it (K3.7, K3.18).
+-- row belongs to an import of the same period. The loader already rejects such rows
+-- (checks invalid_month and invalid_search_date).
 
 CREATE TABLE IF NOT EXISTS crime (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -18,7 +19,7 @@ CREATE TABLE IF NOT EXISTS crime (
 );
 
 COMMENT ON TABLE crime IS
-    'One crime record (non-ASB row of the street file); exact copies removed (decision 8a). '
+    'One crime record (non-ASB row of the street file); exact copies removed. '
     'crime_id repeats: several records of one crime are always in the same month and LSOA.';
 COMMENT ON COLUMN crime.crime_id IS 'Source Crime ID, kept as is. NULL for a crime without an ID.';
 COMMENT ON COLUMN crime.police_force IS 'Source Reported by.';
@@ -26,11 +27,10 @@ COMMENT ON COLUMN crime.borough IS
     'One of the 33 London boroughs or ''Outside London''; derived from lsoa_name at import. NULL = unknown.';
 
 CREATE INDEX IF NOT EXISTS crime_month_idx ON crime (month);
--- crime_id joins crimes and outcomes in data marts 3-4 and K5 (crime_outcome_summary). The month
--- is included so the join reads only the index, in crime_id order (index-only scan). With a
--- plain crime_id index the table was read in random order: 24-29 s instead of ~4 s on the full
--- data (stage 7). The covering index replaces the plain one; the DROP updates older databases.
-DROP INDEX IF EXISTS crime_crime_id_idx;
+-- crime_id joins crimes and outcomes in data marts 3-4 and the relation checks
+-- (crime_outcome_summary). The month is included so the join reads only the index, in crime_id
+-- order (index-only scan): ~4 s on the full data. A plain crime_id index reads the table in
+-- random order and took 24-29 s.
 CREATE INDEX IF NOT EXISTS crime_crime_id_month_idx ON crime (crime_id) INCLUDE (month);
 
 CREATE TABLE IF NOT EXISTS outcome (
@@ -44,12 +44,11 @@ CREATE TABLE IF NOT EXISTS outcome (
 );
 
 COMMENT ON TABLE outcome IS
-    'One recorded outcome event. Identical rows are kept (decision 8b). No foreign key to crime: '
-    'outcomes whose crime is not (yet) loaded are kept and counted by K5.1.';
+    'One recorded outcome event. Identical rows are kept. No foreign key to crime: '
+    'outcomes whose crime is not (yet) loaded are kept and counted in the view quality_unlinked_outcome.';
 
 CREATE INDEX IF NOT EXISTS outcome_month_idx ON outcome (month);
 -- Covering index for the same join, see crime_crime_id_month_idx.
-DROP INDEX IF EXISTS outcome_crime_id_idx;
 CREATE INDEX IF NOT EXISTS outcome_crime_id_cover_idx ON outcome (crime_id) INCLUDE (month, outcome_type);
 
 CREATE TABLE IF NOT EXISTS stop_search (
@@ -63,7 +62,7 @@ CREATE TABLE IF NOT EXISTS stop_search (
 );
 
 COMMENT ON TABLE stop_search IS
-    'One search (assumption: one searched person or vehicle). Identical rows are kept (decision 8c).';
+    'One search (assumption: one searched person or vehicle). Identical rows are kept.';
 COMMENT ON COLUMN stop_search.period IS 'Month of the imported file; the source Date is checked but not loaded.';
 COMMENT ON COLUMN stop_search.object_of_search IS 'NULL = purpose unknown, its own group in data mart 5.';
 COMMENT ON COLUMN stop_search.outcome IS 'NULL = outcome unknown, its own group in data mart 5.';

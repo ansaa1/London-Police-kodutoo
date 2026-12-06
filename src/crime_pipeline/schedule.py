@@ -1,4 +1,4 @@
-"""The scheduler (N3.2, T4.1): a long-running container process that starts run-monthly
+"""The scheduler: a long-running container process that starts run-monthly
 once a month, at SCHEDULE_DAY and SCHEDULE_TIME (UTC).
 
 The rule is "the latest due time has no finished run since it": the database, not the
@@ -6,7 +6,7 @@ process, remembers what was done, so a scheduler that was down on the due day ca
 when it starts, and a restart does not run the month twice. A run is finished when it got
 to the end: SUCCESS, NO_NEW_DATA, or FAILED because of its files (error_message empty). A
 run that died or failed as a whole (interrupted, no input folder, database) leaves the
-month due, so it is tried again at the next tick (user decision on C40). It wakes at least once an hour, so a
+month due, so it is tried again at the next tick. It wakes at least once an hour, so a
 changed clock or a sleeping host delays the run by an hour at most.
 """
 

@@ -1,6 +1,6 @@
 """Import report (N4) as Markdown, read only from the report views (sql/006_report.sql).
 
-Two kinds (user decisions F1-F5):
+Two report types:
 - the month report: every import attempt of one data month, its quality and consistency;
 - the run report: a summary of one run-monthly, written after every run.
 
@@ -19,7 +19,7 @@ from crime_pipeline.config import Settings
 
 log = logging.getLogger(__name__)
 
-EXAMPLES_PER_CHECK = 5  # in the whole report (F5); all of them stay in the quality log
+EXAMPLES_PER_CHECK = 5  # in the whole report; all of them stay in the quality log
 NONE = "–"
 
 
@@ -61,7 +61,7 @@ def month_report(conn: psycopg.Connection, month: date) -> str:
           i["rows_rejected"], i["rows_duplicates_removed"], i["rows_loaded"],
           i["rows_in_table"], _one_line(i["error_message"])] for i in imports],
     ), ""]
-    lines += _notes(_o4_notes(conn, [month]))
+    lines += _notes(_failed_street_notes(conn, [month]))
     quality = _rows(
         conn,
         "SELECT * FROM report_quality WHERE data_month = %s ORDER BY import_run_id, check_id",
@@ -121,7 +121,8 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
     )
     if volume:
         lines += [*_table(
-            ["File type", "Files", "Rows read by successful imports", "ASB", "Rejected", "Copies removed", "Loaded"],
+            ["File type", "Files", "Rows read by successful imports", "ASB", "Rejected",
+             "Copies removed", "Loaded"],
             [[v["file_type"], v["files"], v["read"], v["asb"], v["rejected"], v["removed"],
               v["loaded"]] for v in volume]
             + [["Total", run["files_success"], run["rows_read"], run["rows_asb"],
@@ -142,7 +143,7 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
     failed_street_months = sorted(
         {i["data_month"] for i in failed if i["file_type"] == "street"}
     )
-    lines += _notes(_o4_notes(conn, failed_street_months))
+    lines += _notes(_failed_street_notes(conn, failed_street_months))
     quality = _rows(
         conn,
         "SELECT check_id, severity, sum(count) AS count FROM report_quality "
@@ -166,8 +167,8 @@ def run_report(conn: psycopg.Connection, run_id: int) -> str:
 # Shared parts --------------------------------------------------------------------------------
 
 
-def _o4_notes(conn: psycopg.Connection, months: list[date]) -> list[str]:
-    """O4-C: outcomes are imported although the street file of the month failed. A note for
+def _failed_street_notes(conn: psycopg.Connection, months: list[date]) -> list[str]:
+    """Outcomes are imported even if the street file for the month failed. A note for
     every month whose latest street attempt is FAILED."""
     notes = []
     for month in months:
@@ -186,8 +187,8 @@ def _o4_notes(conn: psycopg.Connection, months: list[date]) -> list[str]:
             else "the crimes of this month are not loaded"
         )
         outcomes = (
-            "Its outcomes are loaded (decision O4-C); outcomes without a loaded crime are "
-            "counted by K5.1."
+            "Its outcomes are loaded; outcomes without a loaded crime are "
+            "counted in the view quality_unlinked_outcome."
             if any(r["file_type"] == "outcomes" and r["is_active"] for r in rows)
             else "Its outcomes are not loaded either."
         )
@@ -236,7 +237,7 @@ def _examples(conn: psycopg.Connection, where: str, param, quality: list[dict]) 
 
 
 def _consistency(imports: list[dict]) -> list[str]:
-    """6c (user decision): only active imports; rows_loaded = rows in the table today."""
+    """Compare recorded and current row counts for active imports."""
     active = [i for i in imports if i["is_active"]]
     lines = ["## Consistency", ""]
     if not active:

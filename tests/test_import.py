@@ -1,4 +1,4 @@
-"""import_file on a fresh test database: the D4-A life cycle of one monthly file.
+"""import_file on a fresh test database: the status and data changes for one monthly file.
 
 Needs `docker compose up -d db` and a .env.
 """
@@ -94,7 +94,7 @@ def test_valid_month_is_loaded_with_its_counts(database: Settings, tmp_path: Pat
 
 
 def test_same_file_again_is_skipped(database: Settings, tmp_path: Path):
-    """K1.2: the same content is already the active import of this type and period."""
+    """same_content_already_loaded: the same content is already the active import of this type and period."""
     path = write_march(tmp_path, [street_row("a1"), street_row("b2")])
     first = import_file(database, path)
     with db.connect(database) as conn:
@@ -112,7 +112,6 @@ def test_same_file_again_is_skipped(database: Settings, tmp_path: Path):
 
 
 def test_changed_file_for_the_same_month_replaces_the_period(database: Settings, tmp_path: Path):
-    """N3.4: a new delivery of a loaded month replaces it; nothing of the old import remains."""
     import_file(database, write_march(tmp_path / "first", [street_row("a1"), street_row("b2")]))
 
     second = import_file(database, write_march(tmp_path / "second", [street_row("c3")]))
@@ -123,8 +122,8 @@ def test_changed_file_for_the_same_month_replaces_the_period(database: Settings,
 
 
 def test_earlier_content_delivered_again_replaces_the_newer_one(database: Settings, tmp_path: Path):
-    """N3.4 holds for the content: delivering A, then B, then A again leaves exactly the rows
-    of A. K1.2 skips only content that is *actively* loaded, not any content seen before."""
+    """Delivering A, then B, then A again leaves exactly the rows
+    of A. same_content_already_loaded skips only content that is *actively* loaded, not any content seen before."""
     first = write_march(tmp_path / "a", [street_row("a1"), street_row("a2", "Robbery")])
     import_file(database, first)
     with db.connect(database) as conn:
@@ -142,7 +141,7 @@ def test_earlier_content_delivered_again_replaces_the_newer_one(database: Settin
 def test_file_rejected_before_loading_fails_and_keeps_the_period(
     database: Settings, tmp_path: Path
 ):
-    """K2.2 FATAL: the run is FAILED with the reason, the loaded period is untouched."""
+    """unexpected_header FATAL: the run is FAILED with the reason, the loaded period is untouched."""
     import_file(database, write_march(tmp_path / "first", [street_row("a1")]))
     with db.connect(database) as conn:
         before = crimes(conn)
@@ -158,7 +157,7 @@ def test_file_rejected_before_loading_fails_and_keeps_the_period(
         assert crimes(conn) == before
         run = import_run(conn, result.run_id)
     assert run["status"] == "FAILED"
-    assert run["error_message"].startswith("K2.2: header")
+    assert run["error_message"].startswith("header ")
     assert run["finished_at"] is not None
 
 
@@ -174,7 +173,7 @@ FAIL_ON_INSERT = """
 
 
 def test_failure_after_delete_rolls_back_to_the_previous_import(database: Settings, tmp_path: Path):
-    """D5-A: a trigger fails the first row COPY inserts, after the DELETE of the period.
+    """A trigger fails the first row COPY inserts, after the DELETE of the period.
     The message shows the DELETE had run (0 rows left); the rollback must bring back
     exactly the previous import's rows, compared by value, not by count."""
     first = import_file(
@@ -200,9 +199,8 @@ def test_failure_after_delete_rolls_back_to_the_previous_import(database: Settin
 
 
 def test_cli_imports_every_file_and_fails_if_one_failed(database: Settings, tmp_path: Path):
-    """The import command goes on with the next file after a failure and exits with 1."""
     good = write_march(tmp_path / "good", [street_row("a1")])
-    bad = tmp_path / "bad" / "london-street.csv"  # K1.3: no period in the name
+    bad = tmp_path / "bad" / "london-street.csv"  # unrecognized_file_name: no period in the name
     bad.parent.mkdir()
     bad.write_text(f"{STREET_HEADER}\n{street_row('b2')}\n", encoding="utf-8")
 
@@ -286,7 +284,7 @@ SEARCH_HEADER = (
 
 
 def test_stop_and_search_file_is_loaded_as_stop_search(database: Settings, tmp_path: Path):
-    """K1.3: the file name says stop-and-search, the database type is stop_search."""
+    """unrecognized_file_name: the file name says stop-and-search, the database type is stop_search."""
     path = tmp_path / "2016-03-london-stop-and-search.csv"
     row = (
         "Person search,2016-03-02T10:00:00+00:00,False,,51.5,-0.1,Male,18-24,,White,"
@@ -307,7 +305,7 @@ def test_stop_and_search_file_is_loaded_as_stop_search(database: Settings, tmp_p
 
 @pytest.mark.parametrize("content", [None, b""], ids=["missing file", "empty file"])
 def test_missing_or_empty_file_fails(database: Settings, tmp_path: Path, content):
-    """K1.1 FATAL: the file exists and is larger than 0 bytes."""
+    """file_missing_or_empty FATAL: the file exists and is larger than 0 bytes."""
     path = tmp_path / "2016-03-london-street.csv"
     if content is not None:
         path.write_bytes(content)
@@ -315,7 +313,7 @@ def test_missing_or_empty_file_fails(database: Settings, tmp_path: Path, content
     result = import_file(database, path)
 
     assert result.status == "FAILED"
-    assert result.error.startswith("K1.1: ")
+    assert result.error.startswith("file ")
 
 
 def quality(conn: psycopg.Connection, run_id: int) -> tuple[set, list]:
@@ -330,12 +328,12 @@ def quality(conn: psycopg.Connection, run_id: int) -> tuple[set, list]:
 
 
 def test_successful_import_logs_every_check_with_its_examples(database: Settings, tmp_path: Path):
-    """Decision 11-C: REJECT every row, WARN and FIX up to 5 examples, INFO the count only."""
+    """Keep every rejected row and up to five examples per warning or fix."""
     rows = [
-        street_row(hex_id(2), month="2016-04"),                 # 2 K3.7
-        *[street_row("") for _ in range(6)],                     # 3-8 K3.4
-        street_row(hex_id(9), lsoa_code="X123"),                 # 9 K3.9
-        *[street_row("", "Anti-social behaviour")] * 7,          # 10-16 K3.3
+        street_row(hex_id(2), month="2016-04"),                 # 2 invalid_month
+        *[street_row("") for _ in range(6)],                     # 3-8 missing_crime_id
+        street_row(hex_id(9), lsoa_code="X123"),                 # 9 invalid_lsoa_code
+        *[street_row("", "Anti-social behaviour")] * 7,          # 10-16 asb_not_loaded
         *[street_row(hex_id(100 + i)) for i in range(92)],
     ]
 
@@ -345,26 +343,27 @@ def test_successful_import_logs_every_check_with_its_examples(database: Settings
     with db.connect(database) as conn:
         counts, examples = quality(conn, result.run_id)
     assert counts == {
-        ("K3.3", "INFO", 7), ("K3.4", "WARN", 6), ("K3.7", "REJECT", 1), ("K3.9", "FIX", 1),
+        ("asb_not_loaded", "INFO", 7), ("missing_crime_id", "WARN", 6),
+        ("invalid_month", "REJECT", 1), ("invalid_lsoa_code", "FIX", 1),
     }
     assert examples == [
-        ("K3.4", "WARN", 3, "Crime ID", ""),
-        ("K3.4", "WARN", 4, "Crime ID", ""),
-        ("K3.4", "WARN", 5, "Crime ID", ""),
-        ("K3.4", "WARN", 6, "Crime ID", ""),
-        ("K3.4", "WARN", 7, "Crime ID", ""),
-        ("K3.7", "REJECT", 2, "Month", "2016-04"),
-        ("K3.9", "FIX", 9, "LSOA code", "X123"),
+        ("invalid_lsoa_code", "FIX", 9, "LSOA code", "X123"),
+        ("invalid_month", "REJECT", 2, "Month", "2016-04"),
+        ("missing_crime_id", "WARN", 3, "Crime ID", ""),
+        ("missing_crime_id", "WARN", 4, "Crime ID", ""),
+        ("missing_crime_id", "WARN", 5, "Crime ID", ""),
+        ("missing_crime_id", "WARN", 6, "Crime ID", ""),
+        ("missing_crime_id", "WARN", 7, "Crime ID", ""),
     ]
 
 
 def test_failed_import_logs_counts_examples_and_the_fatal_check(database: Settings, tmp_path: Path):
-    """K4.2: the run fails; the findings so far are logged with up to 5 examples per check,
-    and the check that stopped the file is logged as FATAL (decision 11-C)."""
+    """Too many rejected rows: the run fails; the findings so far are logged with up to 5
+    examples per check, and the check that stopped the file is logged as FATAL."""
     rows = [
-        street_row(hex_id(2), month="2016-04"),                 # 2 K3.7
-        street_row(hex_id(3), month=""),                        # 3 K3.7
-        *[street_row("") for _ in range(6)],                     # 4-9 K3.4
+        street_row(hex_id(2), month="2016-04"),                 # 2 invalid_month
+        street_row(hex_id(3), month=""),                        # 3 invalid_month
+        *[street_row("") for _ in range(6)],                     # 4-9 missing_crime_id
         *[street_row(hex_id(100 + i)) for i in range(92)],
     ]
 
@@ -374,11 +373,15 @@ def test_failed_import_logs_counts_examples_and_the_fatal_check(database: Settin
     with db.connect(database) as conn:
         counts, examples = quality(conn, result.run_id)
         assert crimes(conn) == []
-    assert counts == {("K3.4", "WARN", 6), ("K3.7", "REJECT", 2), ("K4.2", "FATAL", 1)}
+    assert counts == {
+        ("missing_crime_id", "WARN", 6), ("invalid_month", "REJECT", 2),
+        ("too_many_rejected_rows", "FATAL", 1),
+    }
     assert [(e[0], e[2]) for e in examples] == [
-        ("K3.4", 4), ("K3.4", 5), ("K3.4", 6), ("K3.4", 7), ("K3.4", 8),
-        ("K3.7", 2), ("K3.7", 3),
-        ("K4.2", None),
+        ("invalid_month", 2), ("invalid_month", 3),
+        ("missing_crime_id", 4), ("missing_crime_id", 5), ("missing_crime_id", 6),
+        ("missing_crime_id", 7), ("missing_crime_id", 8),
+        ("too_many_rejected_rows", None),
     ]
 
 
@@ -391,8 +394,8 @@ def test_file_check_failure_logs_only_the_fatal_check(database: Settings, tmp_pa
 
     with db.connect(database) as conn:
         counts, examples = quality(conn, result.run_id)
-    assert counts == {("K2.2", "FATAL", 1)}
-    assert examples == [("K2.2", "FATAL", None, None, None)]
+    assert counts == {("unexpected_header", "FATAL", 1)}
+    assert examples == [("unexpected_header", "FATAL", None, None, None)]
 
 
 BREAK_BALANCE_ON_SUCCESS = """
@@ -407,7 +410,7 @@ BREAK_BALANCE_ON_SUCCESS = """
 
 
 def test_broken_balance_rolls_back_the_whole_import(database: Settings, tmp_path: Path):
-    """K4.1: the CHECK on SUCCESS is the guard; breaking it must undo data and quality log."""
+    """row_balance: the CHECK on SUCCESS is the guard; breaking it must undo data and quality log."""
     with db.connect(database) as conn:
         conn.execute(BREAK_BALANCE_ON_SUCCESS)
         conn.commit()
@@ -426,10 +429,10 @@ def test_broken_balance_rolls_back_the_whole_import(database: Settings, tmp_path
 def test_outcomes_are_imported_although_the_street_file_of_the_month_failed(
     database: Settings, tmp_path: Path
 ):
-    """O4-C: outcomes may belong to crimes of earlier months, so they do not wait."""
+    """An outcome file can load even if the crime file for its month fails."""
     broken = tmp_path / "street" / "2016-03-london-street.csv"
     broken.parent.mkdir()
-    broken.write_text(f"{STREET_HEADER}\n", encoding="utf-8")  # K2.4: header only
+    broken.write_text(f"{STREET_HEADER}\n", encoding="utf-8")  # no_records: header only
 
     street = import_file(database, broken)
     outcomes = import_file(database, write_outcomes(tmp_path / "outcomes", [hex_id(1)]))

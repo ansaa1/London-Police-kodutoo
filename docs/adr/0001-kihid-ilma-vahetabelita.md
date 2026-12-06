@@ -8,8 +8,8 @@
 
 Lahendus impordib igakuiseid CSV-faile PostgreSQL-i ja valmistab need ette viie andmeleti jaoks. Kihtide valikut piiravad varasemad otsused:
 
-- Kvaliteet kontrollitakse Pythonis enne laadimist (N2, kontrollpunkt K3).
-- Täpsete koopiate eemaldamine ja linnaosa tuletamine toimuvad Pythonis (väljade lepingu K3).
+- Kvaliteet kontrollitakse Pythonis enne laadimist (N2, kirjekontrollid).
+- Täpsete koopiate eemaldamine ja linnaosa tuletamine toimuvad Pythonis (väljade lepingu kirjekontrollid).
 - Andmebaasi laaditakse ainult read ja veerud, mida on vaja andmelettide, seoste või kontrollide jaoks.
 - Andmeletid on vaated (N5).
 - Import asendab perioodi andmed ühes transaktsioonis (N3).
@@ -17,14 +17,14 @@ Lahendus impordib igakuiseid CSV-faile PostgreSQL-i ja valmistab need ette viie 
 
 ## Otsus
 
-Kihid on **CSV arhiiv → põhitabelid → vaated**. Ühes transaktsioonis:
+Kihid on **CSV arhiiv → põhitabelid → vaated**. Faili ja kirjete kontrollid toimuvad Pythonis enne laadimist. Seejärel ühes transaktsioonis:
 
 1. kustutatakse sama failitüübi ja perioodi read;
 2. `COPY` laadib valiidsed read otse põhitabelisse;
-3. käivitatakse seoste kontrollid (K5);
+3. kirjutatakse kvaliteedilogi ja eduka impordi staatus `SUCCESS`;
 4. tehakse `COMMIT`.
 
-Tõrke korral tühistab `ROLLBACK` nii kustutamise kui ka laadimise.
+Tõrke korral tühistab `ROLLBACK` kustutamise, laadimise ja logi. Seejärel kirjutatakse eraldi tehingus staatus `FAILED` koos senini leitud kvaliteedileidudega. Seoste kontrollid on SQL-vaated: need näitavad seisu päringu hetkel ega ole impordi osa.
 
 ## Kaalutud variandid
 
@@ -71,4 +71,4 @@ Vahetabeli või toorkihi kasu tekib ainult siis, kui töötlus toimub SQL-is. Ko
 ## Tegevused
 
 1. DDL-is on ainult põhitabelid, metaandmete ja logi tabelid, vastavustabelid ja vaated (3.4).
-2. Impordi transaktsiooni järjekord on kustutamine → `COPY` → K5 → `COMMIT` (etapp 4).
+2. Impordi transaktsiooni järjekord on kustutamine → `COPY` → kvaliteedilogi ja `SUCCESS` → `COMMIT` (etapp 4). Seoste kontrollid on vaated (etapp 7).
